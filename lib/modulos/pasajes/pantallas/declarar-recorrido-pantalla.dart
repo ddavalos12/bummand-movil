@@ -78,6 +78,8 @@ class _DeclararRecorridoPantallaState
 
   final _clave_formulario = GlobalKey<FormState>();
   final _apoyo_controlador = TextEditingController();
+  final _tramo_intermedio_ida_controlador = TextEditingController();
+  final _tramo_intermedio_vuelta_controlador = TextEditingController();
 
   DateTime _fecha = DateTime.now();
   int _paso_activo = 1; // 1 = Ida, 2 = Vuelta
@@ -321,6 +323,8 @@ class _DeclararRecorridoPantallaState
   @override
   void dispose() {
     _apoyo_controlador.dispose();
+    _tramo_intermedio_ida_controlador.dispose();
+    _tramo_intermedio_vuelta_controlador.dispose();
     for (final p in _paradas_ida) {
       p.dispose();
     }
@@ -381,67 +385,91 @@ class _DeclararRecorridoPantallaState
         }
       }
 
-      List<String> paradas_texto = [];
+      String origen_texto = ida.origen.trim();
+      String destino_texto = ida.destino.trim();
+      String intermedio_texto = '';
       if (ida.detalle_tramos_json != null && ida.detalle_tramos_json!.isNotEmpty) {
         try {
           final json_data = jsonDecode(ida.detalle_tramos_json!) as Map<String, dynamic>;
+          if (json_data['tramo_intermedio'] != null) {
+            intermedio_texto = json_data['tramo_intermedio'].toString().trim();
+          }
           if (json_data['calles_paradas'] is List) {
-            paradas_texto = (json_data['calles_paradas'] as List)
-                .map((e) => e.toString())
+            final lista_json = (json_data['calles_paradas'] as List)
+                .map((e) => e.toString().trim())
                 .where((s) => s.isNotEmpty)
                 .toList();
+            if (lista_json.isNotEmpty && origen_texto.isEmpty) {
+              origen_texto = lista_json.first;
+            }
+            if (lista_json.length >= 2 && destino_texto.isEmpty) {
+              destino_texto = lista_json.last;
+            }
+            if (intermedio_texto.isEmpty && lista_json.length > 2) {
+              intermedio_texto = lista_json.sublist(1, lista_json.length - 1).join(' → ');
+            }
           }
         } catch (_) {}
       }
-      if (paradas_texto.isEmpty && ida.calles_declaradas != null && ida.calles_declaradas!.isNotEmpty) {
-        paradas_texto = ida.calles_declaradas!.split(' → ').where((s) => s.isNotEmpty).toList();
+      if (intermedio_texto.isEmpty &&
+          ida.calles_declaradas != null &&
+          ida.calles_declaradas!.trim().isNotEmpty) {
+        final crudo = ida.calles_declaradas!.trim();
+        final partes = crudo.split(' → ').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        if (partes.length > 2) {
+          intermedio_texto = partes.sublist(1, partes.length - 1).join(' → ');
+        } else if (crudo != '$origen_texto → $destino_texto' &&
+            crudo != origen_texto &&
+            crudo != destino_texto) {
+          intermedio_texto = crudo;
+        }
       }
-      if (paradas_texto.isEmpty) {
-        paradas_texto = [ida.origen, ida.destino];
-      }
+      _tramo_intermedio_ida_controlador.text = intermedio_texto;
 
-      if (paradas_texto.length >= 2) {
-        for (final p in _paradas_ida) {
-          p.dispose();
-        }
-        _paradas_ida.clear();
-        for (int i = 0; i < paradas_texto.length; i++) {
-          final pos = (i == 0 && ida.lat_origen != null && ida.lng_origen != null)
-              ? Position(
-                  latitude: ida.lat_origen!,
-                  longitude: ida.lng_origen!,
-                  timestamp: DateTime.now(),
-                  accuracy: 10,
-                  altitude: 0,
-                  altitudeAccuracy: 0,
-                  heading: 0,
-                  headingAccuracy: 0,
-                  speed: 0,
-                  speedAccuracy: 0,
-                )
-              : (i == paradas_texto.length - 1 && ida.lat_destino != null && ida.lng_destino != null)
-                  ? Position(
-                      latitude: ida.lat_destino!,
-                      longitude: ida.lng_destino!,
-                      timestamp: DateTime.now(),
-                      accuracy: 10,
-                      altitude: 0,
-                      altitudeAccuracy: 0,
-                      heading: 0,
-                      headingAccuracy: 0,
-                      speed: 0,
-                      speedAccuracy: 0,
-                    )
-                  : null;
-          _paradas_ida.add(
-            _ParadaRuta(
-              controlador: TextEditingController(text: paradas_texto[i]),
-              posicion_gps: pos,
-              confirmada: pos != null,
-            ),
-          );
-        }
+      for (final p in _paradas_ida) {
+        p.dispose();
       }
+      _paradas_ida.clear();
+      final pos_origen_ida = (ida.lat_origen != null && ida.lng_origen != null)
+          ? Position(
+              latitude: ida.lat_origen!,
+              longitude: ida.lng_origen!,
+              timestamp: DateTime.now(),
+              accuracy: 10,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+            )
+          : null;
+      final pos_destino_ida = (ida.lat_destino != null && ida.lng_destino != null)
+          ? Position(
+              latitude: ida.lat_destino!,
+              longitude: ida.lng_destino!,
+              timestamp: DateTime.now(),
+              accuracy: 10,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+            )
+          : null;
+      _paradas_ida.addAll([
+        _ParadaRuta(
+          controlador: TextEditingController(text: origen_texto),
+          posicion_gps: pos_origen_ida,
+          confirmada: pos_origen_ida != null,
+        ),
+        _ParadaRuta(
+          controlador: TextEditingController(text: destino_texto),
+          posicion_gps: pos_destino_ida,
+          confirmada: pos_destino_ida != null,
+        ),
+      ]);
 
       List<Map<String, dynamic>> tramos_data = [];
       if (ida.detalle_tramos_json != null && ida.detalle_tramos_json!.isNotEmpty) {
@@ -486,67 +514,91 @@ class _DeclararRecorridoPantallaState
     }
 
     if (vuelta != null) {
-      List<String> paradas_texto = [];
+      String origen_vuelta_txt = vuelta.origen.trim();
+      String destino_vuelta_txt = vuelta.destino.trim();
+      String intermedio_vuelta_txt = '';
       if (vuelta.detalle_tramos_json != null && vuelta.detalle_tramos_json!.isNotEmpty) {
         try {
           final json_data = jsonDecode(vuelta.detalle_tramos_json!) as Map<String, dynamic>;
+          if (json_data['tramo_intermedio'] != null) {
+            intermedio_vuelta_txt = json_data['tramo_intermedio'].toString().trim();
+          }
           if (json_data['calles_paradas'] is List) {
-            paradas_texto = (json_data['calles_paradas'] as List)
-                .map((e) => e.toString())
+            final lista_json = (json_data['calles_paradas'] as List)
+                .map((e) => e.toString().trim())
                 .where((s) => s.isNotEmpty)
                 .toList();
+            if (lista_json.isNotEmpty && origen_vuelta_txt.isEmpty) {
+              origen_vuelta_txt = lista_json.first;
+            }
+            if (lista_json.length >= 2 && destino_vuelta_txt.isEmpty) {
+              destino_vuelta_txt = lista_json.last;
+            }
+            if (intermedio_vuelta_txt.isEmpty && lista_json.length > 2) {
+              intermedio_vuelta_txt = lista_json.sublist(1, lista_json.length - 1).join(' → ');
+            }
           }
         } catch (_) {}
       }
-      if (paradas_texto.isEmpty && vuelta.calles_declaradas != null && vuelta.calles_declaradas!.isNotEmpty) {
-        paradas_texto = vuelta.calles_declaradas!.split(' → ').where((s) => s.isNotEmpty).toList();
+      if (intermedio_vuelta_txt.isEmpty &&
+          vuelta.calles_declaradas != null &&
+          vuelta.calles_declaradas!.trim().isNotEmpty) {
+        final crudo = vuelta.calles_declaradas!.trim();
+        final partes = crudo.split(' → ').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        if (partes.length > 2) {
+          intermedio_vuelta_txt = partes.sublist(1, partes.length - 1).join(' → ');
+        } else if (crudo != '$origen_vuelta_txt → $destino_vuelta_txt' &&
+            crudo != origen_vuelta_txt &&
+            crudo != destino_vuelta_txt) {
+          intermedio_vuelta_txt = crudo;
+        }
       }
-      if (paradas_texto.isEmpty) {
-        paradas_texto = [vuelta.origen, vuelta.destino];
-      }
+      _tramo_intermedio_vuelta_controlador.text = intermedio_vuelta_txt;
 
-      if (paradas_texto.length >= 2) {
-        for (final p in _paradas_vuelta) {
-          p.dispose();
-        }
-        _paradas_vuelta.clear();
-        for (int i = 0; i < paradas_texto.length; i++) {
-          final pos = (i == 0 && vuelta.lat_origen != null && vuelta.lng_origen != null)
-              ? Position(
-                  latitude: vuelta.lat_origen!,
-                  longitude: vuelta.lng_origen!,
-                  timestamp: DateTime.now(),
-                  accuracy: 10,
-                  altitude: 0,
-                  altitudeAccuracy: 0,
-                  heading: 0,
-                  headingAccuracy: 0,
-                  speed: 0,
-                  speedAccuracy: 0,
-                )
-              : (i == paradas_texto.length - 1 && vuelta.lat_destino != null && vuelta.lng_destino != null)
-                  ? Position(
-                      latitude: vuelta.lat_destino!,
-                      longitude: vuelta.lng_destino!,
-                      timestamp: DateTime.now(),
-                      accuracy: 10,
-                      altitude: 0,
-                      altitudeAccuracy: 0,
-                      heading: 0,
-                      headingAccuracy: 0,
-                      speed: 0,
-                      speedAccuracy: 0,
-                    )
-                  : null;
-          _paradas_vuelta.add(
-            _ParadaRuta(
-              controlador: TextEditingController(text: paradas_texto[i]),
-              posicion_gps: pos,
-              confirmada: pos != null,
-            ),
-          );
-        }
+      for (final p in _paradas_vuelta) {
+        p.dispose();
       }
+      _paradas_vuelta.clear();
+      final pos_origen_vuelta = (vuelta.lat_origen != null && vuelta.lng_origen != null)
+          ? Position(
+              latitude: vuelta.lat_origen!,
+              longitude: vuelta.lng_origen!,
+              timestamp: DateTime.now(),
+              accuracy: 10,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+            )
+          : null;
+      final pos_destino_vuelta = (vuelta.lat_destino != null && vuelta.lng_destino != null)
+          ? Position(
+              latitude: vuelta.lat_destino!,
+              longitude: vuelta.lng_destino!,
+              timestamp: DateTime.now(),
+              accuracy: 10,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+            )
+          : null;
+      _paradas_vuelta.addAll([
+        _ParadaRuta(
+          controlador: TextEditingController(text: origen_vuelta_txt),
+          posicion_gps: pos_origen_vuelta,
+          confirmada: pos_origen_vuelta != null,
+        ),
+        _ParadaRuta(
+          controlador: TextEditingController(text: destino_vuelta_txt),
+          posicion_gps: pos_destino_vuelta,
+          confirmada: pos_destino_vuelta != null,
+        ),
+      ]);
 
       List<Map<String, dynamic>> tramos_data = [];
       if (vuelta.detalle_tramos_json != null && vuelta.detalle_tramos_json!.isNotEmpty) {
@@ -1041,6 +1093,7 @@ class _DeclararRecorridoPantallaState
     _ParadaRuta parada, {
     required bool es_ida,
     required int indice,
+    bool sobrescribir_texto = true,
   }) async {
     setState(() => _capturando_gps_id = identificador);
     HapticFeedback.selectionClick();
@@ -1069,20 +1122,27 @@ class _DeclararRecorridoPantallaState
 
       if (!mounted) return false;
 
+      final texto_previo = parada.controlador.text.trim();
       final calle_detectada = await _obtenerCalleGps(posicion);
       if (!mounted) return false;
+
+      final texto_resuelto = (!sobrescribir_texto &&
+              texto_previo.isNotEmpty &&
+              !texto_previo.startsWith('Ubicación GPS ('))
+          ? texto_previo
+          : calle_detectada;
 
       final lista_paradas = es_ida ? _paradas_ida : _paradas_vuelta;
       final baja_precision = posicion.accuracy > _UMBRAL_PRECISION_INTERIOR_M;
 
-      if (_esDuplicadoEnTramo(lista_paradas, indice, calle_detectada)) {
+      if (_esDuplicadoEnTramo(lista_paradas, indice, texto_resuelto)) {
         setState(() {
           parada.confirmada = false;
         });
         _mensaje(
           baja_precision
-              ? "Precisión GPS baja (${posicion.accuracy.round()} m) y coincide con una parada ya agregada. Desplázate o escribe la parada manualmente."
-              : "La ubicación GPS detectada coincide con una parada ya agregada. Desplázate o escribe la parada manualmente.",
+              ? "Precisión GPS baja (${posicion.accuracy.round()} m) y coincide con el otro punto del tramo. Desplázate o edita el nombre antes de confirmar."
+              : "La ubicación GPS detectada coincide con el otro punto del tramo. Desplázate o edita el nombre antes de confirmar.",
           es_error: true,
         );
         return false;
@@ -1091,21 +1151,21 @@ class _DeclararRecorridoPantallaState
       if (baja_precision) {
         setState(() {
           parada.posicion_gps = posicion;
-          parada.controlador.text = calle_detectada;
+          parada.controlador.text = texto_resuelto;
           parada.confirmada = false;
         });
         _mensaje(
-          "Precisión GPS baja (${posicion.accuracy.round()} m en interiores): '$calle_detectada'. Verifica o edita la parada antes de confirmar.",
+          "Precisión GPS baja (${posicion.accuracy.round()} m en interiores): '$texto_resuelto'. Verifica o edita el nombre y toca Confirmar.",
         );
         return false;
       }
 
       setState(() {
         parada.posicion_gps = posicion;
-        parada.controlador.text = calle_detectada;
+        parada.controlador.text = texto_resuelto;
         parada.confirmada = true;
       });
-      _mensaje("📍 Ubicación GPS: $calle_detectada");
+      _mensaje("📍 Ubicación GPS fijada: $texto_resuelto");
       return true;
     } catch (_) {
       if (!mounted) return false;
@@ -1119,27 +1179,42 @@ class _DeclararRecorridoPantallaState
   void _usarIdaEnReversa() {
     HapticFeedback.heavyImpact();
     setState(() {
-      final valores_ida = _paradas_ida
-          .map((p) => p.controlador.text.trim())
-          .where((t) => t.isNotEmpty)
-          .toList()
-          .reversed
-          .toList();
+      if (_paradas_ida.length >= 2) {
+        final origen_ida = _paradas_ida.first;
+        final destino_ida = _paradas_ida.last;
 
-      if (valores_ida.isNotEmpty) {
         for (final p in _paradas_vuelta) {
           p.dispose();
         }
         _paradas_vuelta.clear();
-
-        for (final val in valores_ida) {
-          _paradas_vuelta.add(
-            _ParadaRuta(
-              controlador: TextEditingController(text: val),
-              confirmada: true,
+        _paradas_vuelta.addAll([
+          _ParadaRuta(
+            controlador: TextEditingController(
+              text: destino_ida.controlador.text.trim(),
             ),
-          );
-        }
+            posicion_gps: destino_ida.posicion_gps,
+            confirmada: destino_ida.posicion_gps != null && destino_ida.confirmada,
+          ),
+          _ParadaRuta(
+            controlador: TextEditingController(
+              text: origen_ida.controlador.text.trim(),
+            ),
+            posicion_gps: origen_ida.posicion_gps,
+            confirmada: origen_ida.posicion_gps != null && origen_ida.confirmada,
+          ),
+        ]);
+      }
+
+      final intermedio_ida = _tramo_intermedio_ida_controlador.text.trim();
+      if (intermedio_ida.isNotEmpty) {
+        final segmentos = intermedio_ida
+            .split('→')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        _tramo_intermedio_vuelta_controlador.text = segmentos.length > 1
+            ? segmentos.reversed.join(' → ')
+            : intermedio_ida;
       }
 
       // Replicar monto de la ida
@@ -1167,89 +1242,101 @@ class _DeclararRecorridoPantallaState
   }
 
   Future<void> _guardarRecorridoFinal() async {
-    final origen = _paradas_ida.isNotEmpty
-        ? _paradas_ida.first.controlador.text.trim()
-        : "";
-    final destino = _paradas_ida.length > 1
-        ? _paradas_ida.last.controlador.text.trim()
-        : "";
+    final parada_origen_ida = _paradas_ida.isNotEmpty ? _paradas_ida.first : null;
+    final parada_destino_ida = _paradas_ida.length > 1 ? _paradas_ida.last : null;
+    final origen = parada_origen_ida?.controlador.text.trim() ?? "";
+    final destino = parada_destino_ida?.controlador.text.trim() ?? "";
 
     if (origen.isEmpty || destino.isEmpty) {
-      _mensaje("Completa el origen y destino de la ida", es_error: true);
+      setState(() => _paso_activo = 1);
+      _mensaje("Completa el Punto Inicial y Punto Final de la ida", es_error: true);
       return;
     }
 
-    if (origen.toLowerCase() == destino.toLowerCase()) {
+    if (origen.toLowerCase() == destino.toLowerCase() ||
+        _tieneParadasDuplicadas(_paradas_ida)) {
+      setState(() => _paso_activo = 1);
       _mensaje(
-        "El punto de partida y llegada no pueden ser la misma ubicación",
+        "El Punto Inicial y Punto Final de la ida no pueden ser la misma ubicación",
         es_error: true,
       );
       return;
     }
 
-    for (int i = 0; i < _paradas_ida.length - 1; i++) {
-      final p1 = _paradas_ida[i].controlador.text.trim().toLowerCase();
-      final p2 = _paradas_ida[i + 1].controlador.text.trim().toLowerCase();
-      if (p1.isNotEmpty && p1 == p2) {
-        _mensaje(
-          "El punto de partida y llegada no pueden ser la misma ubicación",
-          es_error: true,
-        );
-        return;
-      }
-    }
-
-    if (_tieneParadasDuplicadas(_paradas_ida)) {
+    if (parada_origen_ida?.posicion_gps == null ||
+        parada_origen_ida?.confirmada != true) {
+      setState(() => _paso_activo = 1);
       _mensaje(
-        "No puedes elegir dos veces el mismo lugar en el tramo de ida",
+        "Captura con GPS y confirma el Punto Inicial (Origen) de la ida",
         es_error: true,
       );
       return;
     }
 
-    if (!_esSoloIda) {
-      final origen_vuelta = _paradas_vuelta.isNotEmpty
-          ? _paradas_vuelta.first.controlador.text.trim()
-          : "";
-      final destino_vuelta = _paradas_vuelta.length > 1
-          ? _paradas_vuelta.last.controlador.text.trim()
-          : "";
-
-      if (origen_vuelta.isNotEmpty &&
-          destino_vuelta.isNotEmpty &&
-          origen_vuelta.toLowerCase() == destino_vuelta.toLowerCase()) {
-        _mensaje(
-          "El punto de partida y llegada no pueden ser la misma ubicación",
-          es_error: true,
-        );
-        return;
-      }
-
-      for (int i = 0; i < _paradas_vuelta.length - 1; i++) {
-        final p1 = _paradas_vuelta[i].controlador.text.trim().toLowerCase();
-        final p2 = _paradas_vuelta[i + 1].controlador.text.trim().toLowerCase();
-        if (p1.isNotEmpty && p1 == p2) {
-          _mensaje(
-            "El punto de partida y llegada no pueden ser la misma ubicación",
-            es_error: true,
-          );
-          return;
-        }
-      }
-
-      if (_tieneParadasDuplicadas(_paradas_vuelta)) {
-        _mensaje(
-          "No puedes elegir dos veces el mismo lugar en el tramo de vuelta",
-          es_error: true,
-        );
-        return;
-      }
+    if (parada_destino_ida?.posicion_gps == null ||
+        parada_destino_ida?.confirmada != true) {
+      setState(() => _paso_activo = 1);
+      _mensaje(
+        "Captura con GPS y confirma el Punto Final (Destino) de la ida",
+        es_error: true,
+      );
+      return;
     }
 
     final total_ida = _calcularSubtotal(_tramos_ida);
     if (total_ida <= 0) {
+      setState(() => _paso_activo = 1);
       _mensaje("Selecciona al menos una tarifa para la ida", es_error: true);
       return;
+    }
+
+    final total_vuelta = _calcularSubtotal(_tramos_vuelta);
+    if (!_esSoloIda && total_vuelta > 0) {
+      final parada_origen_vuelta =
+          _paradas_vuelta.isNotEmpty ? _paradas_vuelta.first : null;
+      final parada_destino_vuelta =
+          _paradas_vuelta.length > 1 ? _paradas_vuelta.last : null;
+      final origen_vuelta = parada_origen_vuelta?.controlador.text.trim() ?? "";
+      final destino_vuelta = parada_destino_vuelta?.controlador.text.trim() ?? "";
+
+      if (origen_vuelta.isEmpty || destino_vuelta.isEmpty) {
+        setState(() => _paso_activo = 2);
+        _mensaje(
+          "Completa el Punto Inicial y Punto Final de la vuelta",
+          es_error: true,
+        );
+        return;
+      }
+
+      if (origen_vuelta.toLowerCase() == destino_vuelta.toLowerCase() ||
+          _tieneParadasDuplicadas(_paradas_vuelta)) {
+        setState(() => _paso_activo = 2);
+        _mensaje(
+          "El Punto Inicial y Punto Final de la vuelta no pueden ser la misma ubicación",
+          es_error: true,
+        );
+        return;
+      }
+
+      if (parada_origen_vuelta?.posicion_gps == null ||
+          parada_origen_vuelta?.confirmada != true) {
+        setState(() => _paso_activo = 2);
+        _mensaje(
+          "Captura con GPS y confirma el Punto Inicial (Origen) de la vuelta",
+          es_error: true,
+        );
+        return;
+      }
+
+      if (parada_destino_vuelta?.posicion_gps == null ||
+          parada_destino_vuelta?.confirmada != true) {
+        setState(() => _paso_activo = 2);
+        _mensaje(
+          "Captura con GPS y confirma el Punto Final (Destino) de la vuelta",
+          es_error: true,
+        );
+        return;
+      }
     }
 
     setState(() => _guardando = true);
@@ -1265,11 +1352,11 @@ class _DeclararRecorridoPantallaState
       await repositorio.eliminarRecorrido(_id_recorrido_vuelta_hoy!);
     }
 
-    // Tramo IDA: Calles completas, medios y detalle JSON
-    final calles_ida = _paradas_ida
-        .map((p) => p.controlador.text.trim())
-        .where((t) => t.isNotEmpty)
-        .join(' → ');
+    // Tramo IDA: solo 2 puntos GPS (origen y destino) + tramo intermedio opcional en texto
+    final tramo_intermedio_ida = _tramo_intermedio_ida_controlador.text.trim();
+    final calles_ida = tramo_intermedio_ida.isNotEmpty
+        ? tramo_intermedio_ida
+        : null;
 
     final medios_ida_set = _tramos_ida
         .map((t) => t.nombre ?? "")
@@ -1281,7 +1368,9 @@ class _DeclararRecorridoPantallaState
 
     final detalle_ida_json = jsonEncode({
       "sentido": "ida",
-      "calles_paradas": _paradas_ida.map((p) => p.controlador.text.trim()).toList(),
+      "calles_paradas": [origen, destino],
+      if (tramo_intermedio_ida.isNotEmpty)
+        "tramo_intermedio": tramo_intermedio_ida,
       "tramos": _tramos_ida
           .map((t) => {
                 "nombre": t.nombre ?? "",
@@ -1320,16 +1409,16 @@ class _DeclararRecorridoPantallaState
       return;
     }
 
-    final total_vuelta = _calcularSubtotal(_tramos_vuelta);
-    if (!_esSoloIda && total_vuelta > 0 && _paradas_vuelta.isNotEmpty) {
+    if (!_esSoloIda && total_vuelta > 0 && _paradas_vuelta.length >= 2) {
       final origen_vuelta = _paradas_vuelta.first.controlador.text.trim();
       final destino_vuelta = _paradas_vuelta.last.controlador.text.trim();
 
-      // Tramo VUELTA: Calles completas, medios y detalle JSON
-      final calles_vuelta = _paradas_vuelta
-          .map((p) => p.controlador.text.trim())
-          .where((t) => t.isNotEmpty)
-          .join(' → ');
+      // Tramo VUELTA: solo 2 puntos GPS (origen y destino) + tramo intermedio opcional en texto
+      final tramo_intermedio_vuelta =
+          _tramo_intermedio_vuelta_controlador.text.trim();
+      final calles_vuelta = tramo_intermedio_vuelta.isNotEmpty
+          ? tramo_intermedio_vuelta
+          : null;
 
       final medios_vuelta_set = _tramos_vuelta
           .map((t) => t.nombre ?? "")
@@ -1341,7 +1430,9 @@ class _DeclararRecorridoPantallaState
 
       final detalle_vuelta_json = jsonEncode({
         "sentido": "vuelta",
-        "calles_paradas": _paradas_vuelta.map((p) => p.controlador.text.trim()).toList(),
+        "calles_paradas": [origen_vuelta, destino_vuelta],
+        if (tramo_intermedio_vuelta.isNotEmpty)
+          "tramo_intermedio": tramo_intermedio_vuelta,
         "tramos": _tramos_vuelta
             .map((t) => {
                   "nombre": t.nombre ?? "",
@@ -1784,38 +1875,19 @@ class _DeclararRecorridoPantallaState
           ),
           const SizedBox(height: 12),
 
-          // Paradas dinámicas de la Ida con autocompletado integrado
-          for (int i = 0; i < _paradas_ida.length; i++)
-            _construirFilaParada(
-              numero: i + 1,
-              parada: _paradas_ida[i],
-              es_ida: true,
-              puede_eliminar: _paradas_ida.length > 2,
-              alEliminar: () {
-                setState(() {
-                  _paradas_ida[i].dispose();
-                  _paradas_ida.removeAt(i);
-                });
-              },
-            ),
-
-          TextButton.icon(
-            onPressed: () {
-              setState(() {
-                final indice_insercion = _paradas_ida.length >= 2
-                    ? _paradas_ida.length - 1
-                    : _paradas_ida.length;
-                _paradas_ida.insert(
-                  indice_insercion,
-                  _ParadaRuta(controlador: TextEditingController()),
-                );
-              });
-            },
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text("Agregar parada intermedia"),
-            style: TextButton.styleFrom(
-              foregroundColor: BumandColores.AZUL_DIACONIA,
-            ),
+          // Punto 1 (Origen), Tramo intermedio opcional sin GPS, y Punto 2 (Destino)
+          _construirFilaParada(
+            numero: 1,
+            parada: _paradas_ida[0],
+            es_ida: true,
+          ),
+          _construirCampoTramoIntermedio(
+            controlador: _tramo_intermedio_ida_controlador,
+          ),
+          _construirFilaParada(
+            numero: 2,
+            parada: _paradas_ida[1],
+            es_ida: true,
           ),
           const Divider(height: 24),
 
@@ -2018,38 +2090,19 @@ class _DeclararRecorridoPantallaState
           ),
           const SizedBox(height: 16),
 
-          // Paradas dinámicas de la Vuelta
-          for (int i = 0; i < _paradas_vuelta.length; i++)
-            _construirFilaParada(
-              numero: i + 1,
-              parada: _paradas_vuelta[i],
-              es_ida: false,
-              puede_eliminar: _paradas_vuelta.length > 2,
-              alEliminar: () {
-                setState(() {
-                  _paradas_vuelta[i].dispose();
-                  _paradas_vuelta.removeAt(i);
-                });
-              },
-            ),
-
-          TextButton.icon(
-            onPressed: () {
-              setState(() {
-                final indice_insercion = _paradas_vuelta.length >= 2
-                    ? _paradas_vuelta.length - 1
-                    : _paradas_vuelta.length;
-                _paradas_vuelta.insert(
-                  indice_insercion,
-                  _ParadaRuta(controlador: TextEditingController()),
-                );
-              });
-            },
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text("Agregar parada intermedia"),
-            style: TextButton.styleFrom(
-              foregroundColor: BumandColores.AZUL_DIACONIA,
-            ),
+          // Punto 1 (Origen), Tramo intermedio opcional sin GPS, y Punto 2 (Destino)
+          _construirFilaParada(
+            numero: 1,
+            parada: _paradas_vuelta[0],
+            es_ida: false,
+          ),
+          _construirCampoTramoIntermedio(
+            controlador: _tramo_intermedio_vuelta_controlador,
+          ),
+          _construirFilaParada(
+            numero: 2,
+            parada: _paradas_vuelta[1],
+            es_ida: false,
           ),
           const Divider(height: 24),
 
@@ -2188,15 +2241,102 @@ class _DeclararRecorridoPantallaState
     );
   }
 
+  Widget _construirCampoTramoIntermedio({
+    required TextEditingController controlador,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: BumandColores.blancoPuro,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: BumandColores.azulCieloSuave.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.alt_route_rounded,
+                size: 16,
+                color: BumandColores.azulMarinoProfundo,
+              ),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  "Tramo intermedio (opcional — escribir sin GPS ni internet)",
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: BumandColores.azulMarinoSecundario,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            "Calles, avenidas o transbordos. Puedes llenarlo luego sin gastar megas ni fijar GPS intermedios.",
+            style: TextStyle(
+              fontSize: 11,
+              color: BumandColores.textoSecundario,
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: controlador,
+            onChanged: (_) => setState(() {}),
+            style: const TextStyle(fontSize: 13.5),
+            maxLines: 2,
+            minLines: 1,
+            decoration: InputDecoration(
+              hintText: "Ej. Ceja, Av. Juan Pablo II",
+              hintStyle: TextStyle(fontSize: 12.5, color: Colors.grey.shade400),
+              isDense: true,
+              filled: true,
+              fillColor: BumandColores.fondoPantalla,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: BumandColores.bordeNeutro),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: BumandColores.bordeNeutro),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(
+                  color: BumandColores.azulMarinoProfundo,
+                  width: 1.5,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _construirFilaParada({
     required int numero,
     required _ParadaRuta parada,
     required bool es_ida,
-    required bool puede_eliminar,
-    required VoidCallback alEliminar,
   }) {
     final lista_paradas = es_ida ? _paradas_ida : _paradas_vuelta;
-    final es_ultima = numero == lista_paradas.length;
+    final es_origen = numero == 1;
+    final texto_actual = parada.controlador.text.trim();
+    final es_duplicado_actual = _esDuplicadoEnTramo(
+      lista_paradas,
+      numero - 1,
+      texto_actual,
+    );
+    final necesita_gps =
+        parada.posicion_gps == null || texto_actual.isEmpty || es_duplicado_actual;
 
     return Container(
       key: ObjectKey(parada),
@@ -2216,7 +2356,42 @@ class _DeclararRecorridoPantallaState
         children: [
           Row(
             children: [
-              // Número de parada
+              Text(
+                es_origen
+                    ? "Punto 1 · Punto Inicial (Origen)"
+                    : "Punto 2 · Punto Final (Destino)",
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                  color: BumandColores.azulMarinoSecundario,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: parada.posicion_gps != null
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  parada.posicion_gps != null ? "GPS capturado" : "GPS requerido",
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: parada.posicion_gps != null
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF92400E),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              // Número de punto geolocalizado (1 o 2)
               Container(
                 width: 24,
                 height: 24,
@@ -2246,16 +2421,14 @@ class _DeclararRecorridoPantallaState
               ),
               const SizedBox(width: 8),
 
-              // Campo de parada de texto libre sincronizado directamente con el controlador
+              // Campo de punto de origen o destino sincronizado con el controlador
               Expanded(
                 child: _CampoParadaTexto(
                   key: ObjectKey(parada.controlador),
                   controlador: parada.controlador,
-                  pista: numero == 1
-                      ? "Origen (escribe zona/calle o usa GPS)"
-                      : es_ultima
-                          ? "Destino final (escribe zona/calle o usa GPS)"
-                          : "Parada intermedia $numero",
+                  pista: es_origen
+                      ? "Punto Inicial (usa GPS o ajusta etiqueta)"
+                      : "Punto Final (usa GPS o ajusta etiqueta)",
                   alCambiar: (_) => setState(() {
                     if (parada.confirmada) {
                       parada.confirmada = false;
@@ -2263,15 +2436,6 @@ class _DeclararRecorridoPantallaState
                   }),
                 ),
               ),
-
-              if (puede_eliminar) ...[
-                const SizedBox(width: 4),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 18, color: Colors.grey),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: alEliminar,
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -2334,7 +2498,7 @@ class _DeclararRecorridoPantallaState
               GestureDetector(
                 onTap: () async {
                   final indice = numero - 1;
-                  final texto_actual = parada.controlador.text.trim();
+                  final texto = parada.controlador.text.trim();
 
                   if (parada.confirmada) {
                     HapticFeedback.selectionClick();
@@ -2344,26 +2508,31 @@ class _DeclararRecorridoPantallaState
                     return;
                   }
 
-                  final es_duplicado_actual = _esDuplicadoEnTramo(
+                  final duplicado = _esDuplicadoEnTramo(
                     lista_paradas,
                     indice,
-                    texto_actual,
+                    texto,
                   );
-                  final necesita_gps = texto_actual.isEmpty || es_duplicado_actual;
+                  final requiere_captura =
+                      parada.posicion_gps == null || texto.isEmpty || duplicado;
 
-                  if (necesita_gps) {
+                  if (requiere_captura) {
                     final capturado = await _capturarGps(
                       'parada_${es_ida ? "ida" : "vuelta"}_$numero',
                       parada,
                       es_ida: es_ida,
                       indice: indice,
+                      sobrescribir_texto: texto.isEmpty || duplicado,
                     );
                     if (!capturado) return;
                   }
 
                   final texto_final = parada.controlador.text.trim();
-                  if (texto_final.isEmpty) {
-                    _mensaje("Ingresa el nombre o fija el GPS de la parada", es_error: true);
+                  if (texto_final.isEmpty || parada.posicion_gps == null) {
+                    _mensaje(
+                      "Captura el GPS y verifica el nombre del punto",
+                      es_error: true,
+                    );
                     return;
                   }
 
@@ -2372,7 +2541,7 @@ class _DeclararRecorridoPantallaState
                       parada.confirmada = false;
                     });
                     _mensaje(
-                      "La ubicación GPS detectada coincide con una parada ya agregada. Desplázate o escribe la parada manualmente.",
+                      "El Punto Inicial y Punto Final no pueden coincidir. Desplázate o edita el nombre.",
                       es_error: true,
                     );
                     return;
@@ -2400,14 +2569,7 @@ class _DeclararRecorridoPantallaState
                   child: Text(
                     parada.confirmada
                         ? "✓ Ubicación fijada"
-                        : (parada.controlador.text.trim().isEmpty ||
-                                _esDuplicadoEnTramo(
-                                  lista_paradas,
-                                  numero - 1,
-                                  parada.controlador.text,
-                                ))
-                            ? "📍 Fijar aquí"
-                            : "Confirmar",
+                        : (necesita_gps ? "📍 Fijar aquí" : "Confirmar"),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
@@ -2608,14 +2770,24 @@ class _DeclararRecorridoPantallaState
   Widget _construirMapaRutaRecorrido() {
     final paradas_activas = _paso_activo == 1 ? _paradas_ida : _paradas_vuelta;
     final tramos_activos = _paso_activo == 1 ? _tramos_ida : _tramos_vuelta;
-    final nombres_paradas = paradas_activas
-        .map((p) => p.controlador.text.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
+    final intermedio_txt = _paso_activo == 1
+        ? _tramo_intermedio_ida_controlador.text.trim()
+        : _tramo_intermedio_vuelta_controlador.text.trim();
+    final origen_crudo = paradas_activas.isNotEmpty
+        ? paradas_activas.first.controlador.text.trim()
+        : "";
+    final destino_crudo = paradas_activas.length > 1
+        ? paradas_activas.last.controlador.text.trim()
+        : "";
+    final nombres_paradas = <String>[
+      if (origen_crudo.isNotEmpty) origen_crudo,
+      if (intermedio_txt.isNotEmpty) intermedio_txt,
+      if (destino_crudo.isNotEmpty) destino_crudo,
+    ];
     final origen_txt =
-        nombres_paradas.isNotEmpty ? nombres_paradas.first : "Origen por definir";
+        origen_crudo.isNotEmpty ? origen_crudo : "Origen por definir";
     final destino_txt =
-        nombres_paradas.length > 1 ? nombres_paradas.last : "Destino por definir";
+        destino_crudo.isNotEmpty ? destino_crudo : "Destino por definir";
     final medios_txt = tramos_activos
         .map((t) => t.nombre ?? "")
         .where((n) => n.isNotEmpty)
@@ -2685,7 +2857,9 @@ class _DeclararRecorridoPantallaState
                   ),
                 ),
                 child: Text(
-                  "${nombres_paradas.length} paradas",
+                  intermedio_txt.isNotEmpty
+                      ? "2 puntos GPS + tramo"
+                      : "2 puntos GPS",
                   style: const TextStyle(
                     color: Color(0xFF6EE7B7),
                     fontSize: 11,

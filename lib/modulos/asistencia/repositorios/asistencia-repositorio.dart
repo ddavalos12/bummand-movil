@@ -1,5 +1,6 @@
 ﻿import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -93,7 +94,29 @@ class AsistenciaRepositorio {
     }
   }
 
-  Future<Position> obtenerPosicionActual() async {
+  LocationSettings _configuracionUbicacion({
+    Duration? limite_tiempo,
+    int filtro_distancia_m = 0,
+    Duration? intervalo_android,
+  }) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: filtro_distancia_m,
+        timeLimit: limite_tiempo,
+        intervalDuration: intervalo_android,
+      );
+    }
+    return LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: filtro_distancia_m,
+      timeLimit: limite_tiempo,
+    );
+  }
+
+  Future<Position> obtenerPosicionActual({
+    Duration limite_tiempo = const Duration(seconds: 8),
+  }) async {
     final servicio_activo = await Geolocator.isLocationServiceEnabled();
     if (!servicio_activo) {
       throw Exception("GPS desactivado.");
@@ -111,7 +134,25 @@ class AsistenciaRepositorio {
     }
 
     return Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      locationSettings: _configuracionUbicacion(limite_tiempo: limite_tiempo),
+    );
+  }
+
+  Future<Stream<Position>?> iniciarFlujoPosicion() async {
+    final servicio_activo = await Geolocator.isLocationServiceEnabled();
+    if (!servicio_activo) return null;
+
+    final permiso = await Geolocator.checkPermission();
+    if (permiso == LocationPermission.denied ||
+        permiso == LocationPermission.deniedForever) {
+      return null;
+    }
+
+    return Geolocator.getPositionStream(
+      locationSettings: _configuracionUbicacion(
+        filtro_distancia_m: 2,
+        intervalo_android: const Duration(seconds: 3),
+      ),
     );
   }
 

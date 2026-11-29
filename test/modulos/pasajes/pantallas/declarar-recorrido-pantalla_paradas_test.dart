@@ -9,9 +9,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('DeclararRecorridoPantalla Paradas Libres y Validación Pruebas de Widget', () {
+  group('DeclararRecorridoPantalla Solo 2 Puntos GPS y Tramo Intermedio', () {
     testWidgets(
-      'Muestra campos de texto libre sin catálogo predefinido, permite agregar parada intermedia y valida duplicados no adyacentes',
+      'Elimina paradas GPS intermedias, ofrece campo opcional de tramo intermedio sin GPS y exige GPS en origen/destino',
       (WidgetTester probador) async {
         probador.view.physicalSize = const Size(1080, 2400);
         probador.view.devicePixelRatio = 1.0;
@@ -30,50 +30,36 @@ void main() {
 
         await probador.pumpAndSettle();
 
-        // 1. Verificación del selector de Tipo de Actividad (solo Prácticas y Acciones de Servicio)
+        // 1. Selector de Tipo de Actividad
         expect(find.text('Tipo de actividad'), findsOneWidget);
         expect(find.text('Prácticas'), findsOneWidget);
         expect(find.text('Acciones de Servicio'), findsOneWidget);
 
-        // 2. No debe existir menú desplegable de paradas frecuentes predefinidas
+        // 2. No debe existir botón para agregar paradas GPS intermedias
+        expect(find.text('Agregar parada intermedia'), findsNothing);
         expect(find.byTooltip('Paradas frecuentes'), findsNothing);
 
-        // 3. Escribir origen y destino manualmente en texto libre
-        final campos_iniciales = find.byType(TextField);
-        // Índice 0 es "Apoyo realizado"; índices 1 y 2 son Parada 1 y Parada 2 de Ida
-        await probador.enterText(campos_iniciales.at(1), 'Terminal de Buses');
-        await probador.enterText(campos_iniciales.at(2), 'Oficina Central Diaconía');
+        // 3. Exactamente Punto 1 (Origen), Tramo intermedio opcional y Punto 2 (Destino)
+        expect(find.text('Punto 1 · Punto Inicial (Origen)'), findsOneWidget);
+        expect(find.text('Punto 2 · Punto Final (Destino)'), findsOneWidget);
+        expect(
+          find.text('Tramo intermedio (opcional — escribir sin GPS ni internet)'),
+          findsOneWidget,
+        );
+        expect(find.text('2 puntos GPS'), findsOneWidget);
+
+        // TextField índices: 0=Apoyo, 1=Punto 1, 2=Tramo intermedio, 3=Punto 2
+        final campos = find.byType(TextField);
+        expect(campos, findsNWidgets(4));
+
+        await probador.enterText(campos.at(1), 'Terminal de Buses');
+        await probador.enterText(campos.at(2), 'Ceja, Av. Juan Pablo II');
+        await probador.enterText(campos.at(3), 'Terminal de Buses');
         await probador.pumpAndSettle();
 
-        expect(find.widgetWithText(TextField, 'Terminal de Buses'), findsOneWidget);
-        expect(find.widgetWithText(TextField, 'Oficina Central Diaconía'), findsOneWidget);
+        expect(find.text('2 puntos GPS + tramo'), findsOneWidget);
 
-        // 4. Agregar parada intermedia y verificar que se inserta entre Origen y Destino
-        await probador.ensureVisible(find.text('Agregar parada intermedia'));
-        await probador.tap(find.text('Agregar parada intermedia'));
-        await probador.pumpAndSettle();
-
-        final campos_parada = probador
-            .widgetList<TextField>(find.byType(TextField))
-            .toList();
-        expect(campos_parada[1].controller?.text, 'Terminal de Buses');
-        expect(campos_parada[2].controller?.text, '');
-        expect(campos_parada[3].controller?.text, 'Oficina Central Diaconía');
-
-        // 5. Verificar confirmación de parada válida y rechazo de duplicado no adyacente (Parada 1 == Parada 3)
-        await probador.enterText(find.byType(TextField).at(2), 'Avenida Perú');
-        await probador.enterText(find.byType(TextField).at(3), 'Terminal de Buses');
-        await probador.pumpAndSettle();
-
-        // Parada 1 y Parada 3 coinciden entre sí -> ambas muestran "📍 Fijar aquí" y solo Parada 2 muestra "Confirmar"
-        expect(find.text('📍 Fijar aquí'), findsNWidgets(2));
-        expect(find.text('Confirmar'), findsOneWidget);
-
-        await probador.ensureVisible(find.text('Confirmar'));
-        await probador.tap(find.text('Confirmar'));
-        await probador.pumpAndSettle();
-        expect(find.text('✓ Ubicación fijada'), findsOneWidget);
-
+        // 4. Rechazar Origen == Destino al avanzar a Vuelta
         await probador.ensureVisible(find.text('Siguiente: Vuelta →'));
         await probador.tap(find.text('Siguiente: Vuelta →'));
         await probador.pumpAndSettle();
@@ -83,25 +69,19 @@ void main() {
           findsOneWidget,
         );
 
-        // Esperar a que desaparezca el SnackBar anterior antes de la siguiente validación
         await probador.pump(const Duration(seconds: 5));
         await probador.pumpAndSettle();
 
-        // 6. Agregar otra parada intermedia para validar duplicado no adyacente (Parada 1 == Parada 3, origen != destino)
-        await probador.enterText(find.byType(TextField).at(3), 'Plaza Murillo');
-        await probador.ensureVisible(find.text('Agregar parada intermedia'));
-        await probador.tap(find.text('Agregar parada intermedia'));
+        // 5. Cambiar Destino distinto, pero sin captura GPS -> debe exigir GPS en Punto Inicial antes de guardar
+        await probador.enterText(find.byType(TextField).at(3), 'Oficina Central Diaconía');
         await probador.pumpAndSettle();
 
-        await probador.enterText(find.byType(TextField).at(3), 'Terminal de Buses');
-        await probador.pumpAndSettle();
-
-        await probador.ensureVisible(find.text('Siguiente: Vuelta →'));
-        await probador.tap(find.text('Siguiente: Vuelta →'));
+        await probador.ensureVisible(find.text('Guardar recorrido del día'));
+        await probador.tap(find.text('Guardar recorrido del día'));
         await probador.pumpAndSettle();
 
         expect(
-          find.text('No puedes elegir dos veces el mismo lugar en el tramo de ida'),
+          find.text('Captura con GPS y confirma el Punto Inicial (Origen) de la ida'),
           findsOneWidget,
         );
       },

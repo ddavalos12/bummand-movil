@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,15 +28,21 @@ class AsistenciaPantalla extends ConsumerStatefulWidget {
   ConsumerState<AsistenciaPantalla> createState() => _AsistenciaPantallaState();
 }
 
-class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
+class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
+    with WidgetsBindingObserver {
   static const _FONDO = BumandColores.fondo;
+  static const Duration _MAX_ANTIGUEDAD_GPS = Duration(seconds: 8);
 
   String _tipo = TipoAsistencia.practicas.valor;
-  Map<String, dynamic>? _lugar_seleccionado;
+  Map<String, dynamic>? _lugar_practicas_seleccionado;
+  Map<String, dynamic>? _lugar_servicio_seleccionado;
   bool _mostrar_celebracion = false;
 
   Position? _posicion_actual;
+  DateTime? _ultima_captura_gps_en;
+  StreamSubscription<Position>? _suscripcion_gps;
   bool _escaneando_gps = false;
+  bool _marcando_asistencia = false;
   bool _dentro_de_geocerca = false;
   double? _distancia_actual_m;
   double _radio_tolerancia_m = 60.0;
@@ -56,12 +63,104 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _escanearUbicacion();
+      _iniciarStreamGps();
       _cargarEventosServicio();
       _cargarLugaresPractica();
       _cargarMarcacionesHoy();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _suscripcion_gps?.cancel();
+    _suscripcion_gps = null;
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _escanearUbicacion();
+      if (_suscripcion_gps == null) {
+        _iniciarStreamGps();
+      }
+    }
+  }
+
+  Future<void> _iniciarStreamGps() async {
+    if (!mounted || _suscripcion_gps != null) return;
+    try {
+      final repo = ref.read(asistencia_repositorio_proveedor);
+      final flujo = await repo.iniciarFlujoPosicion();
+      if (!mounted || flujo == null || _suscripcion_gps != null) return;
+      _suscripcion_gps = flujo.listen(
+        (posicion) {
+          if (!mounted) return;
+          _ultima_captura_gps_en = DateTime.now();
+          final lugar_activo = _resolverLugarActivo();
+          if (lugar_activo != null) {
+            _evaluarGeocerca(posicion, lugar_activo);
+          } else {
+            setState(() {
+              _posicion_actual = posicion;
+              _escaneando_gps = false;
+              _mensaje_error_gps = null;
+            });
+          }
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  Map<String, dynamic> _mapaDesdeEvento(Evento ev) {
+    return {
+      "nombre": ev.titulo,
+      "direccion": "${ev.direccion_referencia} (${ev.hora_inicio}–${ev.hora_fin})",
+      "latitud": ev.latitud,
+      "longitud": ev.longitud,
+      "radio_tolerancia_m": ev.radio_tolerancia_m,
+      "evento_id": ev.id,
+    };
+  }
+
+  Map<String, dynamic>? _resolverLugarActivo([
+    Map<String, dynamic>? lugar_perfil_override,
+  ]) {
+    final perfil_raw =
+        ref.read(perfil_proveedor).asData?.value.datos?["lugarPractica"];
+    final Map<String, dynamic>? lugar_perfil = lugar_perfil_override ??
+        (perfil_raw is Map ? Map<String, dynamic>.from(perfil_raw) : null);
+    final sede_servidor =
+        _sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null;
+
+    if (_tipo == TipoAsistencia.accionesServicio.valor) {
+      if (_lugar_servicio_seleccionado != null) {
+        return _lugar_servicio_seleccionado;
+      }
+      if (_evento_servicio_activo != null) {
+        return _mapaDesdeEvento(_evento_servicio_activo!);
+      }
+      return sede_servidor;
+    }
+
+    if (_tipo == TipoAsistencia.escuelaLideres.valor) {
+      for (final s in _sedes_diaconia) {
+        final nom = (s['nombre'] ?? '').toString().toLowerCase();
+        if (nom.contains('escuela') ||
+            nom.contains('lider') ||
+            nom.contains('ceja')) {
+          return s;
+        }
+      }
+      return lugar_perfil ?? sede_servidor;
+    }
+
+    return _lugar_practicas_seleccionado ?? lugar_perfil ?? sede_servidor;
   }
 
   Future<void> _cargarMarcacionesHoy() async {
@@ -136,6 +235,10 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
               _sedes_diaconia = sedes;
               _error_lugares = null;
             });
+            final lugar_activo = _resolverLugarActivo();
+            if (_posicion_actual != null && lugar_activo != null) {
+              _evaluarGeocerca(_posicion_actual!, lugar_activo);
+            }
           }
         }
       } else if (mounted) {
@@ -193,18 +296,14 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
   }
 
   void _aplicarEventoServicio(Evento ev) {
-    final mapa_evento = {
-      "nombre": ev.titulo,
-      "direccion": "${ev.direccion_referencia} (${ev.hora_inicio}–${ev.hora_fin})",
-      "latitud": ev.latitud,
-      "longitud": ev.longitud,
-      "radio_tolerancia_m": ev.radio_tolerancia_m,
-      "evento_id": ev.id,
-    };
+    final mapa_evento = _mapaDesdeEvento(ev);
     setState(() {
       _evento_servicio_activo = ev;
-      _lugar_seleccionado = mapa_evento;
+      _lugar_servicio_seleccionado = mapa_evento;
     });
+    if (_posicion_actual != null) {
+      _evaluarGeocerca(_posicion_actual!, mapa_evento);
+    }
     _escanearUbicacion(lugar_param: mapa_evento);
   }
 
@@ -217,18 +316,25 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
 
     try {
       final repo = ref.read(asistencia_repositorio_proveedor);
-      final posicion = await repo.obtenerPosicionActual();
+      final posicion = await repo.obtenerPosicionActual(
+        limite_tiempo: const Duration(seconds: 8),
+      );
       if (!mounted) return;
+      _ultima_captura_gps_en = DateTime.now();
+
+      if (_suscripcion_gps == null) {
+        _iniciarStreamGps();
+      }
 
       final perfil = ref.read(perfil_proveedor).asData?.value.datos;
       final lugar_perfil = perfil?["lugarPractica"];
-      if (lugar_perfil != null && lugar_param == null && _lugar_seleccionado == null) {
+      if (lugar_perfil != null &&
+          lugar_param == null &&
+          _lugar_practicas_seleccionado == null &&
+          _tipo == TipoAsistencia.practicas.valor) {
         _evaluado_con_perfil = true;
       }
-      final sede_principal = _sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null;
-      final lugar = lugar_param ??
-          _lugar_seleccionado ??
-          (lugar_perfil ?? sede_principal);
+      final lugar = lugar_param ?? _resolverLugarActivo();
       if (lugar == null) {
         setState(() {
           _escaneando_gps = false;
@@ -400,86 +506,148 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
     required Map<String, dynamic>? lugar,
   }) async {
     HapticFeedback.mediumImpact();
-    if (!_dentro_de_geocerca && _posicion_actual == null) {
-      _mensaje("Esperando señal GPS para registrar la marcación", es_error: true);
-      return;
-    }
-    if (!_dentro_de_geocerca && _posicion_actual != null) {
-      _mensaje(
-        "Señal GPS a ${_distancia_actual_m?.round() ?? 0} m del punto (deriva interior). Registrando con coordenadas GPS...",
-      );
-    }
+    if (_marcando_asistencia) return;
+    setState(() => _marcando_asistencia = true);
 
-    final ahora = DateTime.now();
-    final es_escuela_lideres_viernes = ahora.weekday == DateTime.friday &&
-        _tipo == TipoAsistencia.escuelaLideres.valor;
+    try {
+      var lugar_efectivo = lugar ?? _resolverLugarActivo();
+      final ahora_gps = DateTime.now();
+      final gps_obsoleto = _posicion_actual == null ||
+          _ultima_captura_gps_en == null ||
+          ahora_gps.difference(_ultima_captura_gps_en!) > _MAX_ANTIGUEDAD_GPS ||
+          !_dentro_de_geocerca;
 
-    if (ingreso) {
-      _calcularPuntualidad(ahora, _tipo);
-    }
-
-    final int? evento_id =
-        _lugar_seleccionado?['evento_id'] as int? ?? _evento_servicio_activo?.id;
-
-    // Si es Acción de Servicio vinculada a un evento activo del backend
-    if (_tipo == TipoAsistencia.accionesServicio.valor &&
-        evento_id != null &&
-        ingreso &&
-        _posicion_actual != null) {
-      try {
-        await ref.read(eventos_servicio_proveedor).marcarAsistencia(
-              evento_id: evento_id,
-              latitud: _posicion_actual!.latitude,
-              longitud: _posicion_actual!.longitude,
-              observaciones: 'Asistencia registrada desde módulo móvil BUMAND',
-            );
-      } catch (_) {}
-    }
-
-    final lugar_efectivo = lugar ?? _lugar_seleccionado;
-    final int? lugar_practica_id = (lugar_efectivo?['id'] is int)
-        ? lugar_efectivo!['id'] as int
-        : int.tryParse((lugar_efectivo?['id'] ?? '').toString());
-
-    final notificador = ref.read(asistencia_notificador_proveedor.notifier);
-    final error = ingreso
-        ? await notificador.registrarIngreso(
-            _tipo,
-            posicion: _posicion_actual,
-            lugar: lugar_efectivo,
-            evento_id: evento_id,
-            lugar_practica_id: lugar_practica_id,
-          )
-        : await notificador.registrarSalida(
-            _tipo,
-            posicion: _posicion_actual,
-            lugar: lugar_efectivo,
-            evento_id: evento_id,
-            lugar_practica_id: lugar_practica_id,
+      if (gps_obsoleto) {
+        setState(() {
+          _escaneando_gps = true;
+          _mensaje_error_gps = null;
+        });
+        try {
+          final repo = ref.read(asistencia_repositorio_proveedor);
+          final posicion_fresca = await repo.obtenerPosicionActual(
+            limite_tiempo: const Duration(seconds: 8),
           );
-
-    if (error == null) {
-      final hora_str =
-          '${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}:${ahora.second.toString().padLeft(2, '0')}';
-      setState(() {
-        _mostrar_celebracion = true;
-        if (!ingreso) {
-          _hora_marcada_salida = hora_str;
+          if (!mounted) return;
+          _ultima_captura_gps_en = DateTime.now();
+          lugar_efectivo = lugar ?? _resolverLugarActivo();
+          if (lugar_efectivo != null) {
+            _evaluarGeocerca(posicion_fresca, lugar_efectivo);
+          } else {
+            setState(() {
+              _posicion_actual = posicion_fresca;
+              _escaneando_gps = false;
+            });
+          }
+          if (_suscripcion_gps == null) {
+            _iniciarStreamGps();
+          }
+        } catch (e) {
+          if (!mounted) return;
+          final msg_error = e.toString().replaceFirst('Exception: ', '');
+          setState(() {
+            _escaneando_gps = false;
+            _mensaje_error_gps = msg_error;
+          });
+          if (_posicion_actual == null) {
+            _mensaje(
+              msg_error.isNotEmpty
+                  ? msg_error
+                  : "Esperando señal GPS para registrar la marcación",
+              es_error: true,
+            );
+            return;
+          }
         }
-      });
-      if (es_escuela_lideres_viernes) {
-        _mensaje(
-          ingreso
-              ? "✓ Ingreso registrado correctamente"
-              : "✓ Salida registrada correctamente",
-        );
-      } else {
-        _mensaje(ingreso ? "Ingreso registrado" : "Salida registrada");
       }
-      _escanearUbicacion(lugar_param: lugar);
-      _cargarMarcacionesHoy();
-    } else {
-      _mensaje(error, es_error: true);
+
+      if (_posicion_actual == null) {
+        _mensaje("Esperando señal GPS para registrar la marcación", es_error: true);
+        return;
+      }
+      if (!_dentro_de_geocerca) {
+        _mensaje(
+          "Señal GPS a ${_distancia_actual_m?.round() ?? 0} m del punto (deriva interior). Registrando con coordenadas GPS...",
+        );
+      }
+
+      final ahora = DateTime.now();
+      final es_escuela_lideres_viernes = ahora.weekday == DateTime.friday &&
+          _tipo == TipoAsistencia.escuelaLideres.valor;
+
+      if (ingreso) {
+        _calcularPuntualidad(ahora, _tipo);
+      }
+
+      final int? evento_id = _tipo == TipoAsistencia.accionesServicio.valor
+          ? (_lugar_servicio_seleccionado?['evento_id'] as int? ??
+              _evento_servicio_activo?.id)
+          : null;
+
+      // Si es Acción de Servicio vinculada a un evento activo del backend
+      if (_tipo == TipoAsistencia.accionesServicio.valor &&
+          evento_id != null &&
+          ingreso &&
+          _posicion_actual != null) {
+        try {
+          await ref.read(eventos_servicio_proveedor).marcarAsistencia(
+                evento_id: evento_id,
+                latitud: _posicion_actual!.latitude,
+                longitud: _posicion_actual!.longitude,
+                observaciones: 'Asistencia registrada desde módulo móvil BUMAND',
+              );
+        } catch (_) {}
+      }
+
+      lugar_efectivo ??= _resolverLugarActivo();
+      final int? lugar_practica_id = (lugar_efectivo?['id'] is int)
+          ? lugar_efectivo!['id'] as int
+          : int.tryParse((lugar_efectivo?['id'] ?? '').toString());
+
+      final notificador = ref.read(asistencia_notificador_proveedor.notifier);
+      final error = ingreso
+          ? await notificador.registrarIngreso(
+              _tipo,
+              posicion: _posicion_actual,
+              lugar: lugar_efectivo,
+              evento_id: evento_id,
+              lugar_practica_id: lugar_practica_id,
+            )
+          : await notificador.registrarSalida(
+              _tipo,
+              posicion: _posicion_actual,
+              lugar: lugar_efectivo,
+              evento_id: evento_id,
+              lugar_practica_id: lugar_practica_id,
+            );
+
+      if (!mounted) return;
+      if (error == null) {
+        final hora_str =
+            '${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}:${ahora.second.toString().padLeft(2, '0')}';
+        setState(() {
+          _mostrar_celebracion = true;
+          if (!ingreso) {
+            _hora_marcada_salida = hora_str;
+          }
+        });
+        if (es_escuela_lideres_viernes) {
+          _mensaje(
+            ingreso
+                ? "✓ Ingreso registrado correctamente"
+                : "✓ Salida registrada correctamente",
+          );
+        } else {
+          _mensaje(ingreso ? "Ingreso registrado" : "Salida registrada");
+        }
+        _escanearUbicacion(lugar_param: lugar_efectivo);
+        _cargarMarcacionesHoy();
+      } else {
+        _mensaje(error, es_error: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _marcando_asistencia = false);
+      }
     }
   }
 
@@ -521,8 +689,8 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                   itemCount: _sedes_diaconia.length,
                   itemBuilder: (ctx, i) {
                     final ag = _sedes_diaconia[i];
-                    final es_actual = (_lugar_seleccionado != null &&
-                        _lugar_seleccionado!["nombre"] == ag["nombre"]);
+                    final es_actual = (_lugar_practicas_seleccionado != null &&
+                        _lugar_practicas_seleccionado!["nombre"] == ag["nombre"]);
                     return ListTile(
                       leading: Icon(
                         Icons.apartment,
@@ -556,8 +724,11 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                       onTap: () {
                         Navigator.pop(ctx);
                         setState(() {
-                          _lugar_seleccionado = ag;
+                          _lugar_practicas_seleccionado = ag;
                         });
+                        if (_posicion_actual != null) {
+                          _evaluarGeocerca(_posicion_actual!, ag);
+                        }
                         _escanearUbicacion(lugar_param: ag);
                       },
                     );
@@ -720,8 +891,8 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                 ),
                 const SizedBox(height: 8),
                 ..._sedes_diaconia.map((ag) {
-                  final es_seleccionado = _lugar_seleccionado != null &&
-                      _lugar_seleccionado!["nombre"] == ag["nombre"];
+                  final es_seleccionado = _lugar_servicio_seleccionado != null &&
+                      _lugar_servicio_seleccionado!["nombre"] == ag["nombre"];
                   return Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     decoration: BoxDecoration(
@@ -778,8 +949,11 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                               'evento_id': _evento_servicio_activo!.id,
                           };
                           setState(() {
-                            _lugar_seleccionado = mapa_reubicado;
+                            _lugar_servicio_seleccionado = mapa_reubicado;
                           });
+                          if (_posicion_actual != null) {
+                            _evaluarGeocerca(_posicion_actual!, mapa_reubicado);
+                          }
                           _escanearUbicacion(lugar_param: mapa_reubicado);
                         },
                       ),
@@ -799,7 +973,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
     ref.listen(perfil_proveedor, (anterior, siguiente) {
       final lugar_perfil = siguiente.asData?.value.datos?["lugarPractica"];
       if (lugar_perfil != null &&
-          _lugar_seleccionado == null &&
+          _lugar_practicas_seleccionado == null &&
           _tipo == TipoAsistencia.practicas.valor) {
         _evaluado_con_perfil = true;
         if (_posicion_actual != null) {
@@ -813,10 +987,13 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
     final perfil_async = ref.watch(perfil_proveedor);
     final estado_accion = ref.watch(asistencia_notificador_proveedor);
 
-    final lugar_perfil_actual = perfil_async.asData?.value.datos?["lugarPractica"];
+    final lugar_perfil_raw = perfil_async.asData?.value.datos?["lugarPractica"];
+    final Map<String, dynamic>? lugar_perfil_actual = lugar_perfil_raw is Map
+        ? Map<String, dynamic>.from(lugar_perfil_raw)
+        : null;
     if (!_evaluado_con_perfil &&
         lugar_perfil_actual != null &&
-        _lugar_seleccionado == null &&
+        _lugar_practicas_seleccionado == null &&
         _tipo == TipoAsistencia.practicas.valor) {
       _evaluado_con_perfil = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -829,11 +1006,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
       });
     }
 
-    final sede_servidor = _sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null;
-
-    final lugar = _tipo == TipoAsistencia.escuelaLideres.valor
-        ? (lugar_perfil_actual ?? sede_servidor)
-        : (_lugar_seleccionado ?? lugar_perfil_actual ?? sede_servidor);
+    final lugar = _resolverLugarActivo(lugar_perfil_actual);
 
     String nombre_lugar = _tipo == TipoAsistencia.escuelaLideres.valor
         ? "Escuela de Líderes Diaconales"
@@ -842,10 +1015,10 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
     String desc_lugar = lugar?["direccion"]?.toString() ?? "Sede configurada en base de datos";
 
     if (_tipo == TipoAsistencia.accionesServicio.valor) {
-      if (_lugar_seleccionado != null) {
-        nombre_lugar = _lugar_seleccionado!["nombre"]?.toString() ??
+      if (_lugar_servicio_seleccionado != null) {
+        nombre_lugar = _lugar_servicio_seleccionado!["nombre"]?.toString() ??
             "Acción de Servicio Diaconal";
-        desc_lugar = _lugar_seleccionado!["direccion"]?.toString() ??
+        desc_lugar = _lugar_servicio_seleccionado!["direccion"]?.toString() ??
             "Punto de asistencia";
       } else if (_evento_servicio_activo != null) {
         nombre_lugar = _evento_servicio_activo!.titulo;
@@ -892,9 +1065,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
         ? 0
         : _calcularMultaViernes(minutos_retraso_actual);
 
-    final puede_marcar =
-        (_dentro_de_geocerca || _posicion_actual != null) &&
-        !estado_accion.isLoading;
+    final puede_marcar = !estado_accion.isLoading && !_marcando_asistencia;
 
     return Scaffold(
       backgroundColor: _FONDO,
@@ -937,7 +1108,6 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                   nombre_lugar: nombre_lugar,
                   direccion_lugar: desc_lugar,
                   nombre_becario: nombre_becario,
-                  alReescanear: () => _escanearUbicacion(lugar_param: lugar),
                   alSeleccionarLugar: _tipo == TipoAsistencia.practicas.valor
                       ? _mostrarDialogoSeleccionarAgencia
                       : (_tipo == TipoAsistencia.accionesServicio.valor
@@ -949,7 +1119,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                 // 3. Botones de acción principales: Marcar ingreso (Azul) y Marcar salida (Borde Azul)
                 _construirBotonesMarcacion(
                   puede_marcar: puede_marcar,
-                  is_loading: estado_accion.isLoading,
+                  is_loading: estado_accion.isLoading || _marcando_asistencia,
                   lugar: lugar,
                 ),
                 if (!_dentro_de_geocerca && _posicion_actual != null) ...[
@@ -1163,23 +1333,19 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla> {
                     _cargarEventosServicio();
                   } else if (_evento_servicio_activo != null) {
                     _aplicarEventoServicio(_evento_servicio_activo!);
-                  }
-                } else if (opcion.$1 == TipoAsistencia.escuelaLideres.valor) {
-                  Map<String, dynamic>? sede_lideres;
-                  for (final s in _sedes_diaconia) {
-                    final nom = (s['nombre'] ?? '').toString().toLowerCase();
-                    if (nom.contains('escuela') || nom.contains('lider') || nom.contains('ceja')) {
-                      sede_lideres = s;
-                      break;
+                  } else {
+                    final lugar_activo = _resolverLugarActivo();
+                    if (_posicion_actual != null && lugar_activo != null) {
+                      _evaluarGeocerca(_posicion_actual!, lugar_activo);
                     }
+                    _escanearUbicacion(lugar_param: lugar_activo);
                   }
-                  sede_lideres ??= _sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null;
-                  _escanearUbicacion(lugar_param: sede_lideres);
                 } else {
-                  final lugar_practicas = _lugar_seleccionado ??
-                      ref.read(perfil_proveedor).asData?.value.datos?["lugarPractica"] ??
-                      (_sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null);
-                  _escanearUbicacion(lugar_param: lugar_practicas);
+                  final lugar_activo = _resolverLugarActivo();
+                  if (_posicion_actual != null && lugar_activo != null) {
+                    _evaluarGeocerca(_posicion_actual!, lugar_activo);
+                  }
+                  _escanearUbicacion(lugar_param: lugar_activo);
                 }
               },
               child: AnimatedContainer(

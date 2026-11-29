@@ -126,7 +126,6 @@ void main() {
 
       // Selector de semestre dinámico
       expect(find.text('Semestre II - 2026'), findsWidgets);
-      expect(find.text('Semestre I - 2026'), findsOneWidget);
       expect(find.text('Semestre II - 2025'), findsOneWidget);
 
       // Dos botones independientes

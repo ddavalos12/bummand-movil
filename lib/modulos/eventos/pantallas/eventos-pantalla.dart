@@ -12,6 +12,11 @@ import '../../justificaciones/pantallas/solicitar-justificacion-dialogo.dart';
 import '../modelos/evento.dart';
 import '../servicios/eventos-servicio.dart';
 
+String _formatearTipoEvento(String tipo_evento) {
+  final limpio = tipo_evento.trim().replaceAll('_', ' ');
+  return limpio.isEmpty ? 'EVENTO' : limpio.toUpperCase();
+}
+
 class EventosPantalla extends ConsumerStatefulWidget {
   const EventosPantalla({super.key});
 
@@ -169,7 +174,7 @@ class _EventosPantallaState extends ConsumerState<EventosPantalla>
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        evento.tipo_evento.toUpperCase().replaceAll('_', ' '),
+                        _formatearTipoEvento(evento.tipo_evento),
                         style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
@@ -514,21 +519,26 @@ class _RadarEventoCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: BumandColores.AZUL_DIACONIA.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  evento.tipo_evento.toUpperCase().replaceAll('_', ' '),
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: BumandColores.AZUL_DIACONIA,
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: BumandColores.AZUL_DIACONIA.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _formatearTipoEvento(evento.tipo_evento),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: BumandColores.AZUL_DIACONIA,
+                    ),
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               const Spacer(),
               Text(
                 "Tolerancia: ${evento.radio_tolerancia_m.round()} m",
@@ -965,51 +975,58 @@ class _ItemEventoCard extends StatelessWidget {
       children: [
         Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: (evento.mi_asistencia != null)
-                    ? const Color(0xFFECFDF5)
-                    : (es_seleccionado
-                        ? const Color(0xFF10B981).withValues(alpha: 0.15)
-                        : const Color(0xFFE2E8F0)),
-                borderRadius: BorderRadius.circular(8),
-                border: (evento.mi_asistencia != null)
-                    ? Border.all(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.5),
-                      )
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    (evento.mi_asistencia != null)
-                        ? Icons.check_circle_rounded
-                        : Icons.event,
-                    size: 13,
-                    color: (evento.mi_asistencia != null)
-                        ? const Color(0xFF047857)
-                        : (es_seleccionado
-                            ? const Color(0xFF047857)
-                            : const Color(0xFF475569)),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    evento.tipo_evento.toUpperCase().replaceAll('_', ' '),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (evento.mi_asistencia != null)
+                      ? const Color(0xFFECFDF5)
+                      : (es_seleccionado
+                          ? const Color(0xFF10B981).withValues(alpha: 0.15)
+                          : const Color(0xFFE2E8F0)),
+                  borderRadius: BorderRadius.circular(8),
+                  border: (evento.mi_asistencia != null)
+                      ? Border.all(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.5),
+                        )
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      (evento.mi_asistencia != null)
+                          ? Icons.check_circle_rounded
+                          : Icons.event,
+                      size: 13,
                       color: (evento.mi_asistencia != null)
                           ? const Color(0xFF047857)
                           : (es_seleccionado
                               ? const Color(0xFF047857)
                               : const Color(0xFF475569)),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        _formatearTipoEvento(evento.tipo_evento),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: (evento.mi_asistencia != null)
+                              ? const Color(0xFF047857)
+                              : (es_seleccionado
+                                  ? const Color(0xFF047857)
+                                  : const Color(0xFF475569)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             const Spacer(),
             if (evento.mi_asistencia != null)
               Container(

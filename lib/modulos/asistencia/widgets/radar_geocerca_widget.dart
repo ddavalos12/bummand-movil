@@ -11,7 +11,6 @@ class RadarGeocercaWidget extends StatefulWidget {
   final double? distancia_m;
   final double radio_m;
   final String? error_gps;
-  final VoidCallback? alReescanear;
   final String? hora_ingreso;
   final String? hora_salida;
   final String? nombre_lugar;
@@ -29,7 +28,6 @@ class RadarGeocercaWidget extends StatefulWidget {
     this.distancia_m,
     this.radio_m = 50.0,
     this.error_gps,
-    this.alReescanear,
     this.hora_ingreso,
     this.hora_salida,
     this.nombre_lugar,
@@ -163,7 +161,7 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
       ),
       child: Column(
         children: [
-          // Fila superior: Precisión GPS institucional y botón de refresco
+          // Fila superior: Precisión GPS institucional
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -216,24 +214,6 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  if (widget.alReescanear != null) ...[
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: widget.alReescanear,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.refresh_rounded,
-                          color: Colors.white,
-                          size: 15,
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ],

@@ -82,18 +82,43 @@ class _DetalleHistorialPasajePantallaState
   }
 
   List<String> _extraerParadas(RecorridoModelo r) {
-    if (r.calles_declaradas != null && r.calles_declaradas!.trim().isNotEmpty) {
-      final partes = r.calles_declaradas!
+    final origen = r.origen.trim();
+    final destino = r.destino.trim();
+    final calles = r.calles_declaradas?.trim() ?? '';
+    if (calles.isNotEmpty) {
+      final partes = calles
           .split(RegExp(r'\s*[→–—-]\s*'))
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
-      if (partes.length >= 2) return partes;
+      if (partes.length >= 2) {
+        final tiene_origen = origen.isEmpty ||
+            partes.first.toLowerCase() == origen.toLowerCase();
+        final tiene_destino = destino.isEmpty ||
+            partes.last.toLowerCase() == destino.toLowerCase();
+        if (tiene_origen && tiene_destino) return partes;
+        return [
+          if (origen.isNotEmpty) origen,
+          ...partes,
+          if (destino.isNotEmpty && destino.toLowerCase() != origen.toLowerCase())
+            destino,
+        ];
+      }
+      final res = <String>[];
+      if (origen.isNotEmpty) res.add(origen);
+      if (calles.toLowerCase() != origen.toLowerCase() &&
+          calles.toLowerCase() != destino.toLowerCase()) {
+        res.add(calles);
+      }
+      if (destino.isNotEmpty && destino.toLowerCase() != origen.toLowerCase()) {
+        res.add(destino);
+      }
+      return res;
     }
     final res = <String>[];
-    if (r.origen.trim().isNotEmpty) res.add(r.origen.trim());
-    if (r.destino.trim().isNotEmpty && r.destino.trim() != r.origen.trim()) {
-      res.add(r.destino.trim());
+    if (origen.isNotEmpty) res.add(origen);
+    if (destino.isNotEmpty && destino.toLowerCase() != origen.toLowerCase()) {
+      res.add(destino);
     }
     return res;
   }

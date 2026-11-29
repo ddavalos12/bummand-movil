@@ -122,5 +122,53 @@ void main() {
       expect(find.text('Marcado correctamente ✓'), findsOneWidget);
       expect(find.text('Marcado correctamente por el supervisor'), findsOneWidget);
     });
+
+    testWidgets('Muestra tipo_evento personalizado largo sin desbordar la interfaz', (
+      WidgetTester probador,
+    ) async {
+      probador.view.physicalSize = const Size(1080, 2400);
+      probador.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        probador.view.resetPhysicalSize();
+        probador.view.resetDevicePixelRatio();
+      });
+
+      const evento_personalizado = Evento(
+        id: 3,
+        titulo: 'Campamento Anual de Jóvenes',
+        descripcion: 'Actividad especial fuera de sede',
+        tipo_evento: 'Campamento Juvenil Extraordinario de Diaconía',
+        fecha: '2026-11-28',
+        hora_inicio: '08:00',
+        hora_fin: '18:00',
+        latitud: -16.500054,
+        longitud: -68.173455,
+        radio_tolerancia_m: 120,
+        direccion_referencia: 'Parque Bartolina Sisa',
+        estado: 'programado',
+      );
+
+      await probador.pumpWidget(
+        ProviderScope(
+          overrides: [
+            eventos_lista_proveedor.overrideWith(
+              (ref) async => Resultado.exitoso([evento_personalizado]),
+            ),
+          ],
+          child: const MaterialApp(
+            home: EventosPantalla(),
+          ),
+        ),
+      );
+
+      await probador.pump();
+      await probador.pump(const Duration(milliseconds: 100));
+
+      expect(
+        find.text('CAMPAMENTO JUVENIL EXTRAORDINARIO DE DIACONÍA'),
+        findsAtLeastNWidgets(1),
+      );
+      expect(probador.takeException(), isNull);
+    });
   });
 }

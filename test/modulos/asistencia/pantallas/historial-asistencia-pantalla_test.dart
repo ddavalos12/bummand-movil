@@ -199,8 +199,8 @@ void main() {
 
         final evaluacion_ejemplo = EvaluacionConsolidadaModelo.modeloVacio(
           becario_id: 1,
-          periodo_id: 1,
-          periodo_nombre: 'Semestre I - Test',
+          periodo_id: 2,
+          periodo_nombre: 'Semestre II - 2026',
         );
 
         await probador.pumpWidget(
