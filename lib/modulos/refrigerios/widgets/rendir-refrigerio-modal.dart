@@ -35,11 +35,10 @@ class RendirRefrigerioModal extends ConsumerStatefulWidget {
 class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
   final _clave_form = GlobalKey<FormState>();
 
+  static const double _COSTO_OFICIAL_RACION_BS = 5.0;
+
   late DateTime _fecha_entrega;
   late TextEditingController _evento_ctrl;
-  late TextEditingController _cantidad_ctrl;
-  late TextEditingController _costo_total_ctrl;
-  late TextEditingController _costo_unitario_ctrl;
   late TextEditingController _responsable_ctrl;
   late TextEditingController _observaciones_ctrl;
 
@@ -73,14 +72,6 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
           ? item!.evento_o_jornada
           : 'Escuela de Líderes (Viernes Formativo)',
     );
-
-    final cantidad_inicial = item?.cantidad_raciones ?? 23;
-    final unitario_inicial = item?.costo_unitario_bs ?? 5.0;
-    final total_inicial = item?.costo_total_bs ?? (cantidad_inicial * unitario_inicial);
-
-    _cantidad_ctrl = TextEditingController(text: cantidad_inicial.toString());
-    _costo_unitario_ctrl = TextEditingController(text: unitario_inicial.toStringAsFixed(2));
-    _costo_total_ctrl = TextEditingController(text: total_inicial.toStringAsFixed(2));
 
     _responsable_ctrl = TextEditingController(
       text: item?.responsable_entrega.isNotEmpty == true
@@ -149,30 +140,20 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
   @override
   void dispose() {
     _evento_ctrl.dispose();
-    _cantidad_ctrl.dispose();
-    _costo_total_ctrl.dispose();
-    _costo_unitario_ctrl.dispose();
     _responsable_ctrl.dispose();
     _observaciones_ctrl.dispose();
     super.dispose();
   }
 
-  void _recalcularDesdeCantidadOUnitario() {
-    final cant = int.tryParse(_cantidad_ctrl.text) ?? 23;
-    final unitario = double.tryParse(_costo_unitario_ctrl.text.replaceAll(',', '.')) ?? 5.0;
-    final total = cant * unitario;
-    _costo_total_ctrl.text = total.toStringAsFixed(2);
-    setState(() {});
-  }
-
-  void _recalcularDesdeTotal() {
-    final total = double.tryParse(_costo_total_ctrl.text.replaceAll(',', '.')) ?? 115.0;
-    final cant = int.tryParse(_cantidad_ctrl.text) ?? 23;
-    if (cant > 0) {
-      final unitario = total / cant;
-      _costo_unitario_ctrl.text = unitario.toStringAsFixed(2);
-    }
-    setState(() {});
+  ({int raciones, double unitario, double total}) _obtenerCalculoAutomatico() {
+    final becarios = ref.read(lista_becarios_refrigerios_proveedor);
+    final item = widget.refrigerio;
+    final raciones = (item != null && item.cantidad_raciones > 0)
+        ? item.cantidad_raciones
+        : (becarios.isNotEmpty ? becarios.length : 23);
+    const unitario = _COSTO_OFICIAL_RACION_BS;
+    final total = double.parse((raciones * unitario).toStringAsFixed(2));
+    return (raciones: raciones, unitario: unitario, total: total);
   }
 
   Future<void> _seleccionarFecha() async {
@@ -207,9 +188,10 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
       return;
     }
 
-    final cant = int.tryParse(_cantidad_ctrl.text) ?? 23;
-    final total = double.tryParse(_costo_total_ctrl.text.replaceAll(',', '.')) ?? 115.0;
-    final unitario = double.tryParse(_costo_unitario_ctrl.text.replaceAll(',', '.')) ?? 5.0;
+    final calculo = _obtenerCalculoAutomatico();
+    final cant = calculo.raciones;
+    final unitario = calculo.unitario;
+    final total = calculo.total;
 
     final fecha_str =
         '${_fecha_entrega.year.toString().padLeft(4, '0')}-${_fecha_entrega.month.toString().padLeft(2, '0')}-${_fecha_entrega.day.toString().padLeft(2, '0')}';
@@ -308,8 +290,10 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
       _encargado_2 = becarios_disponibles.first;
     }
 
-    final cant_actual = int.tryParse(_cantidad_ctrl.text) ?? 23;
-    final total_presupuesto_oficial = cant_actual * 5.0;
+    final cant_actual = (widget.refrigerio != null && widget.refrigerio!.cantidad_raciones > 0)
+        ? widget.refrigerio!.cantidad_raciones
+        : (becarios_disponibles.isNotEmpty ? becarios_disponibles.length : 23);
+    final total_presupuesto_oficial = cant_actual * _COSTO_OFICIAL_RACION_BS;
 
     return Container(
       constraints: BoxConstraints(
@@ -420,7 +404,7 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Presupuesto Oficial: Bs 5.00 por persona ($cant_actual raciones × Bs 5.00 = Bs ${total_presupuesto_oficial.toStringAsFixed(2)})',
+                                  'Presupuesto Automático: Bs ${_COSTO_OFICIAL_RACION_BS.toStringAsFixed(2)} por persona ($cant_actual raciones × Bs 5.00 = Bs ${total_presupuesto_oficial.toStringAsFixed(2)})',
                                   style: GoogleFonts.montserrat(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
@@ -429,7 +413,7 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  'Tarifa institucional oficial de Bs 5.00 por persona. Al rendir el descargo, se procesará la devolución íntegra del 100%.',
+                                  'Calculado automáticamente según la nómina de becarios sin requerir ingreso manual. Devolución íntegra del 100%.',
                                   style: GoogleFonts.montserrat(
                                     fontSize: 10.5,
                                     color: const Color(0xFFB45309),
@@ -611,82 +595,77 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Fila 3: Cantidad de Raciones, Costo Total y Costo Unitario
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    // Fila 3: Cálculo Automático Institucional (sin entradas manuales)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: BumandColores.grisClaro),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              _construirEtiqueta('Cantidad de Raciones'),
-                              const SizedBox(height: 4),
-                              TextFormField(
-                                controller: _cantidad_ctrl,
-                                keyboardType: TextInputType.number,
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
+                              Text(
+                                'Cálculo Automático Institucional',
+                                style: GoogleFonts.montserrat(
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
+                                  color: BumandColores.azulMarinoSecundario,
                                 ),
-                                decoration: _construirDecoracionInput(hint: '23'),
-                                onChanged: (_) => _recalcularDesdeCantidadOUnitario(),
-                                validator: (v) =>
-                                    (v == null || int.tryParse(v) == null) ? 'Inválido' : null,
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: BumandColores.azulCieloSuave.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  'Automático',
+                                  style: GoogleFonts.montserrat(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF00808E),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          const SizedBox(height: 10),
+                          Row(
                             children: [
-                              _construirEtiqueta('Costo Total (Bs)'),
-                              const SizedBox(height: 4),
-                              TextFormField(
-                                controller: _costo_total_ctrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(decimal: true),
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: BumandColores.azulMarinoProfundo,
+                              Expanded(
+                                child: _construirTarjetaCalculada(
+                                  etiqueta: 'Raciones',
+                                  valor: '$cant_actual',
                                 ),
-                                decoration: _construirDecoracionInput(hint: '115.00'),
-                                onChanged: (_) => _recalcularDesdeTotal(),
-                                validator: (v) =>
-                                    (v == null || double.tryParse(v.replaceAll(',', '.')) == null)
-                                        ? 'Inválido'
-                                        : null,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _construirTarjetaCalculada(
+                                  etiqueta: 'Unitario',
+                                  valor: 'Bs ${_COSTO_OFICIAL_RACION_BS.toStringAsFixed(2)}',
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _construirTarjetaCalculada(
+                                  etiqueta: 'Total (100%)',
+                                  valor: 'Bs ${total_presupuesto_oficial.toStringAsFixed(2)}',
+                                  destacado: true,
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _construirEtiqueta('Costo Unitario (Bs)'),
-                              const SizedBox(height: 4),
-                              TextFormField(
-                                controller: _costo_unitario_ctrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(decimal: true),
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                decoration: _construirDecoracionInput(hint: '5.00'),
-                                onChanged: (_) => _recalcularDesdeCantidadOUnitario(),
-                                validator: (v) =>
-                                    (v == null || double.tryParse(v.replaceAll(',', '.')) == null)
-                                        ? 'Inválido'
-                                        : null,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 14),
 
@@ -857,6 +836,49 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _construirTarjetaCalculada({
+    required String etiqueta,
+    required String valor,
+    bool destacado = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: BumandColores.blanco,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: destacado
+              ? BumandColores.azulCieloSuave.withValues(alpha: 0.5)
+              : BumandColores.grisClaro,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            etiqueta,
+            style: GoogleFonts.montserrat(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              color: BumandColores.grisMedio,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            valor,
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: destacado
+                  ? BumandColores.azulMarinoProfundo
+                  : BumandColores.azulMarinoSecundario,
+            ),
+          ),
+        ],
       ),
     );
   }

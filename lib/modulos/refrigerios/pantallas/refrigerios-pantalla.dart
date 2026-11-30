@@ -378,7 +378,7 @@ class RefrigeriosPantalla extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Presupuesto: 23 raciones · Bs 5.50–6.00 c/u (~Bs 138 - 150)',
+                        'Presupuesto automático: ${turno.refrigerio!.cantidad_raciones} raciones × Bs ${turno.refrigerio!.costo_unitario_bs.toStringAsFixed(2)} = Bs ${turno.refrigerio!.costo_total_bs.toStringAsFixed(2)}',
                         style: GoogleFonts.montserrat(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
