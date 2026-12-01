@@ -251,6 +251,7 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
     required String modalidad_preparacion,
     required List<IngredienteRefrigerioModelo> ingredientes,
     required double costo_total_bs,
+    int? cantidad_raciones,
     String? observaciones,
   }) async {
     try {
@@ -261,6 +262,8 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
         'menu_detalle': menu_detalle,
         'modalidad_preparacion': modalidad_preparacion,
         'costo_total_bs': costo_total_bs,
+        if (cantidad_raciones != null && cantidad_raciones > 0)
+          'cantidad_raciones': cantidad_raciones,
         'detalle_ingredientes': ingredientes.map((i) => i.aJson()).toList(),
       };
       if (observaciones != null) {
