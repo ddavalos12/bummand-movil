@@ -14,7 +14,7 @@ void main() {
 
   group('Pestaña Declarar Pasajes (Recorrido de Hoy)', () {
     testWidgets(
-      'Renderiza formulario de hoy con pestañas de ida y vuelta y badge de sólo hoy',
+      'Renderiza formulario unificado de hoy con opciones Ida y vuelta y badge de sólo hoy',
       (WidgetTester probador) async {
         probador.view.physicalSize = const Size(1080, 2400);
         probador.view.devicePixelRatio = 1.0;
@@ -41,24 +41,20 @@ void main() {
 
         await probador.pumpAndSettle();
 
-        // 1. Cabecera de la pestaña
         expect(find.text('Declarar pasajes'), findsOneWidget);
         expect(find.text('Recorrido de hoy'), findsOneWidget);
 
-        // 2. Indicadores de fecha fija y restricción sólo hoy
         expect(find.text('Declaración activa para hoy'), findsOneWidget);
         expect(find.text('Disponible para editar sólo hoy'), findsOneWidget);
         expect(find.text('HOY'), findsOneWidget);
 
-        // 3. Pasos de Ida y Vuelta presentes
-        expect(find.textContaining('1 · Ida'), findsOneWidget);
-        expect(find.textContaining('2 · Vuelta'), findsOneWidget);
+        expect(find.text('Ruta del viaje'), findsOneWidget);
+        expect(find.text('Ida y vuelta'), findsWidgets);
+        expect(find.text('Solo ida'), findsOneWidget);
 
-        // 4. Selector de tipo de actividad
         expect(find.text('Tipo de actividad'), findsOneWidget);
         expect(find.text('Prácticas'), findsOneWidget);
 
-        // 5. Botón de guardar de hoy (cuando no hay registro previo)
         expect(find.text('Guardar recorrido de hoy'), findsOneWidget);
       },
     );
@@ -81,7 +77,8 @@ void main() {
           origen: 'Villa Adela, El Alto',
           destino: 'Oficina Central Diaconía',
           tarifa: 4.5,
-          apoyo_realizado: '[Prácticas] Soporte técnico matutino | Calles: Villa Adela → Ceja → Diaconía | Transporte: Minibús + Teleférico',
+          apoyo_realizado:
+              '[Prácticas] Soporte técnico matutino | Calles: Villa Adela → Ceja → Diaconía | Transporte: Minibús + Teleférico',
           calles_declaradas: 'Villa Adela → Ceja → Diaconía',
           medio_transporte: 'Minibús + Teleférico',
         );
@@ -93,7 +90,8 @@ void main() {
           origen: 'Oficina Central Diaconía',
           destino: 'Villa Adela, El Alto',
           tarifa: 4.5,
-          apoyo_realizado: '[Prácticas] Retorno a domicilio | Calles: Diaconía → Ceja → Villa Adela | Transporte: Teleférico + Minibús',
+          apoyo_realizado:
+              '[Prácticas] Retorno a domicilio | Calles: Diaconía → Ceja → Villa Adela | Transporte: Teleférico + Minibús',
           calles_declaradas: 'Diaconía → Ceja → Villa Adela',
           medio_transporte: 'Teleférico + Minibús',
         );
@@ -127,18 +125,21 @@ void main() {
         await probador.pump(const Duration(milliseconds: 100));
         await probador.pumpAndSettle();
 
-        // 1. Tarjeta informativa de hoy ya declarado
         expect(find.text('Recorrido de hoy declarado'), findsOneWidget);
         expect(
           find.text('Disponible para editar sólo hoy · Puedes ajustar cualquier parada o tarifa'),
           findsOneWidget,
         );
 
-        // 2. Detalle de tramos de ida y vuelta guardados
-        expect(find.textContaining('Ida: Villa Adela, El Alto → Oficina Central Diaconía'), findsOneWidget);
-        expect(find.textContaining('Vuelta: Oficina Central Diaconía → Villa Adela, El Alto'), findsOneWidget);
+        expect(
+          find.textContaining('Ida: Villa Adela, El Alto → Oficina Central Diaconía'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Vuelta: Oficina Central Diaconía → Villa Adela, El Alto'),
+          findsOneWidget,
+        );
 
-        // 3. Botón para actualizar el recorrido de hoy
         expect(find.text('Actualizar recorrido de hoy'), findsOneWidget);
       },
     );

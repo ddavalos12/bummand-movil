@@ -9,9 +9,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('DeclararRecorridoPantalla Solo 2 Puntos GPS y Tramo Intermedio', () {
+  group('DeclararRecorridoPantalla Flujo Simplificado y GPS en Llegada', () {
     testWidgets(
-      'Elimina paradas GPS intermedias, ofrece campo opcional de tramo intermedio sin GPS y exige GPS en origen/destino',
+      'Permite escribir salida y tramo intermedio sin GPS obligatorio y exige GPS en llegada',
       (WidgetTester probador) async {
         probador.view.physicalSize = const Size(1080, 2400);
         probador.view.devicePixelRatio = 1.0;
@@ -30,50 +30,33 @@ void main() {
 
         await probador.pumpAndSettle();
 
-        // 1. Selector de Tipo de Actividad
         expect(find.text('Tipo de actividad'), findsOneWidget);
         expect(find.text('Prácticas'), findsOneWidget);
         expect(find.text('Acciones de Servicio'), findsOneWidget);
 
-        // 2. No debe existir botón para agregar paradas GPS intermedias
+        expect(find.text('Siguiente: Vuelta →'), findsNothing);
         expect(find.text('Agregar parada intermedia'), findsNothing);
-        expect(find.byTooltip('Paradas frecuentes'), findsNothing);
 
-        // 3. Exactamente Punto 1 (Origen), Tramo intermedio opcional y Punto 2 (Destino)
-        expect(find.text('Punto 1 · Punto Inicial (Origen)'), findsOneWidget);
-        expect(find.text('Punto 2 · Punto Final (Destino)'), findsOneWidget);
         expect(
-          find.text('Tramo intermedio (opcional — escribir sin GPS ni internet)'),
+          find.text('1 · Salida / Origen (puedes escribirlo desde la oficina)'),
           findsOneWidget,
         );
-        expect(find.text('2 puntos GPS'), findsOneWidget);
+        expect(
+          find.text('2 · Tramo intermedio / Transbordo (opcional, sin GPS)'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('3 · Llegada / Oficina (GPS requerido al llegar)'),
+          findsOneWidget,
+        );
 
-        // TextField índices: 0=Apoyo, 1=Punto 1, 2=Tramo intermedio, 3=Punto 2
+        // TextField índices: 0=Salida, 1=Tramo intermedio, 2=Llegada, 3=Apoyo realizado
         final campos = find.byType(TextField);
         expect(campos, findsNWidgets(4));
 
-        await probador.enterText(campos.at(1), 'Terminal de Buses');
-        await probador.enterText(campos.at(2), 'Ceja, Av. Juan Pablo II');
-        await probador.enterText(campos.at(3), 'Terminal de Buses');
-        await probador.pumpAndSettle();
-
-        expect(find.text('2 puntos GPS + tramo'), findsOneWidget);
-
-        // 4. Rechazar Origen == Destino al avanzar a Vuelta
-        await probador.ensureVisible(find.text('Siguiente: Vuelta →'));
-        await probador.tap(find.text('Siguiente: Vuelta →'));
-        await probador.pumpAndSettle();
-
-        expect(
-          find.text('El punto de partida y llegada no pueden ser la misma ubicación'),
-          findsOneWidget,
-        );
-
-        await probador.pump(const Duration(seconds: 5));
-        await probador.pumpAndSettle();
-
-        // 5. Cambiar Destino distinto, pero sin captura GPS -> debe exigir GPS en Punto Inicial antes de guardar
-        await probador.enterText(find.byType(TextField).at(3), 'Oficina Central Diaconía');
+        await probador.enterText(campos.at(0), 'Av. Juan Pablo II');
+        await probador.enterText(campos.at(1), 'Ceja');
+        await probador.enterText(campos.at(2), 'Av. Juan Pablo II');
         await probador.pumpAndSettle();
 
         await probador.ensureVisible(find.text('Guardar recorrido del día'));
@@ -81,9 +64,49 @@ void main() {
         await probador.pumpAndSettle();
 
         expect(
-          find.text('Captura con GPS y confirma el Punto Inicial (Origen) de la ida'),
+          find.text('El punto de salida y llegada no pueden ser la misma ubicación'),
           findsOneWidget,
         );
+
+        await probador.pump(const Duration(seconds: 5));
+        await probador.pumpAndSettle();
+
+        await probador.enterText(find.byType(TextField).at(2), 'Oficina Central Diaconía');
+        await probador.pumpAndSettle();
+
+        await probador.ensureVisible(find.text('Guardar recorrido del día'));
+        await probador.tap(find.text('Guardar recorrido del día'));
+        await probador.pumpAndSettle();
+
+        expect(
+          find.text('Marca el GPS en el punto de llegada (oficina/destino)'),
+          findsOneWidget,
+        );
+
+        await probador.pump(const Duration(seconds: 5));
+        await probador.pumpAndSettle();
+
+        // 6. Verificar alternancia opcional de "Otra ruta" y modo "Solo ida"
+        await probador.ensureVisible(find.text('Otra ruta'));
+        await probador.tap(find.text('Otra ruta'));
+        await probador.pumpAndSettle();
+        expect(
+          find.text('Detalle de Vuelta (opcional si regresaste por otra ruta)'),
+          findsOneWidget,
+        );
+
+        await probador.ensureVisible(find.text('Misma ruta'));
+        await probador.tap(find.text('Misma ruta'));
+        await probador.pumpAndSettle();
+        expect(
+          find.text('Detalle de Vuelta (opcional si regresaste por otra ruta)'),
+          findsNothing,
+        );
+
+        await probador.ensureVisible(find.text('Solo ida'));
+        await probador.tap(find.text('Solo ida'));
+        await probador.pumpAndSettle();
+        expect(find.text('Otra ruta'), findsNothing);
       },
     );
   });

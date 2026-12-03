@@ -10,7 +10,7 @@ void main() {
   });
 
   group('DeclararRecorridoPantalla Pruebas de Widget', () {
-    testWidgets('Renderiza campos de formulario y botones de PIN GPS para tramos', (
+    testWidgets('Renderiza formulario unificado con modo Ida y vuelta y botones GPS', (
       WidgetTester probador,
     ) async {
       probador.view.physicalSize = const Size(1080, 2400);
@@ -31,8 +31,9 @@ void main() {
       await probador.pumpAndSettle();
 
       expect(find.text('Declarar recorrido'), findsOneWidget);
-      expect(find.textContaining('1 · Ida'), findsOneWidget);
-      expect(find.textContaining('2 · Vuelta'), findsOneWidget);
+      expect(find.text('Ruta del viaje'), findsOneWidget);
+      expect(find.text('Ida y vuelta'), findsWidgets);
+      expect(find.text('Solo ida'), findsOneWidget);
       expect(find.byIcon(Icons.location_on), findsWidgets);
       expect(find.text('Guardar recorrido del día'), findsOneWidget);
     });
