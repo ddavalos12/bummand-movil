@@ -398,47 +398,37 @@ class BarraSuperiorBumand extends ConsumerWidget implements PreferredSizeWidget 
   }
 
   Widget _construirBotonVersiculoDiario(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => _mostrarDialogoVersiculoDiarioAzar(context),
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.94),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.6),
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
-                blurRadius: 3,
-                offset: const Offset(0, 1),
+    return Tooltip(
+      message: "Versículo Diario",
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _mostrarDialogoVersiculoDiarioAzar(context),
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.6),
+                width: 1,
               ),
-            ],
-          ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.menu_book_rounded,
-                size: 13,
-                color: BumandColores.AZUL_DIACONIA,
-              ),
-              SizedBox(width: 3.5),
-              Text(
-                "Versículo Diario",
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: BumandColores.AZUL_DIACONIA,
-                  letterSpacing: -0.2,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
                 ),
-              ),
-            ],
+              ],
+            ),
+            alignment: Alignment.center,
+            child: const Icon(
+              Icons.menu_book_rounded,
+              size: 16,
+              color: BumandColores.azulMarinoProfundo,
+            ),
           ),
         ),
       ),
@@ -916,79 +906,41 @@ class BarraSuperiorBumand extends ConsumerWidget implements PreferredSizeWidget 
       foregroundColor: Colors.white,
       elevation: 0,
       toolbarHeight: 74,
-      titleSpacing: mostrar_boton_versiculo ? 6 : NavigationToolbar.kMiddleSpacing,
+      titleSpacing: puede_retroceder ? 4 : 14,
       flexibleSpace: Container(
         decoration: const BoxDecoration(gradient: _DEGRADADO_DIACONIA),
       ),
-      title: mostrar_boton_versiculo
-          ? Row(
-              children: [
-                _construirBotonVersiculoDiario(context),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        titulo,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      if (subtitulo != null)
-                        Text(
-                          subtitulo!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 9.5,
-                            color: Color(0xFFD6F1F7),
-                            fontWeight: FontWeight.w400,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-                if (subtitulo != null)
-                  Text(
-                    subtitulo!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: Color(0xFFD6F1F7),
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-              ],
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            titulo,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15.5,
+              fontWeight: FontWeight.bold,
+              letterSpacing: -0.2,
             ),
+          ),
+          if (subtitulo != null)
+            Text(
+              subtitulo!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFFD6F1F7),
+                fontWeight: FontWeight.w400,
+              ),
+            ),
+        ],
+      ),
       actions: [
         ...?acciones_adicionales,
         if (mostrar_logos) ...[
-          // Logo BUMAND Blanco oficial interactivo
           GestureDetector(
             onTap: () {
               if (alTocarLogo != null) {
@@ -1000,36 +952,19 @@ class BarraSuperiorBumand extends ConsumerWidget implements PreferredSizeWidget 
             child: Tooltip(
               message: "Menú principal",
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: SvgPicture.asset(
                   'assets/logos/logo-bumand-dorado-blanco.svg',
-                  height: 20,
+                  height: 26,
                   fit: BoxFit.contain,
                 ),
               ),
             ),
           ),
           const SizedBox(width: 4),
-          // Logo Diaconía IFD oficial en cápsula blanca de alta visibilidad
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.12),
-                  blurRadius: 3,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-            child: SvgPicture.asset(
-              'assets/logos/logo-diaconia-color.svg',
-              height: 14,
-              fit: BoxFit.contain,
-            ),
-          ),
+        ],
+        if (mostrar_boton_versiculo) ...[
+          Center(child: _construirBotonVersiculoDiario(context)),
           const SizedBox(width: 2),
         ],
         if (mostrar_perfil) ...[

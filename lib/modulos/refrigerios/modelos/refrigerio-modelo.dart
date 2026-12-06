@@ -168,14 +168,20 @@ class RefrigerioModelo {
   bool estaRecogidoPor({int? becario_id, String? nombre}) {
     if (recogido) return true;
     for (final firma in firmas_conformidad) {
-      if (becario_id != null && firma['becario_id'] == becario_id) {
+      if (becario_id != null &&
+          firma['becario_id'] != null &&
+          _parsearInt(firma['becario_id'], -1) == becario_id) {
         return true;
       }
-      if (nombre != null && firma['becario_nombre'] != null) {
-        if (firma['becario_nombre'].toString().trim().toLowerCase() ==
-            nombre.trim().toLowerCase()) {
-          return true;
-        }
+      final firma_nombre = (firma['nombre_becario'] ?? firma['becario_nombre'])
+          ?.toString()
+          .trim()
+          .toLowerCase();
+      if (nombre != null &&
+          nombre.trim().isNotEmpty &&
+          firma_nombre != null &&
+          firma_nombre == nombre.trim().toLowerCase()) {
+        return true;
       }
     }
     return false;
@@ -351,20 +357,24 @@ class RefrigerioModelo {
         json['estado']?.toString() ??
         'programado';
 
-    final bool fue_recogido = json['recogido'] == true || lista_firmas.isNotEmpty;
+    final bool fue_recogido = json['recogido'] == true;
+    final id_valor = _parsearInt(json['id']);
 
     String? hora_rec;
     String? constancia_rec;
     if (json['hora_recojo'] != null) {
       hora_rec = json['hora_recojo'].toString();
-    } else if (lista_firmas.isNotEmpty && lista_firmas.first['hora_recojo'] != null) {
-      hora_rec = lista_firmas.first['hora_recojo'].toString();
+    } else if (lista_firmas.isNotEmpty && lista_firmas.last['hora_recojo'] != null) {
+      hora_rec = lista_firmas.last['hora_recojo'].toString();
     }
 
     if (json['codigo_constancia'] != null) {
       constancia_rec = json['codigo_constancia'].toString();
-    } else if (lista_firmas.isNotEmpty && lista_firmas.first['codigo_constancia'] != null) {
-      constancia_rec = lista_firmas.first['codigo_constancia'].toString();
+    } else if (lista_firmas.isNotEmpty && lista_firmas.last['codigo_constancia'] != null) {
+      constancia_rec = lista_firmas.last['codigo_constancia'].toString();
+    } else if (fue_recogido || lista_firmas.isNotEmpty) {
+      final fecha_compacta = fecha_limpia.replaceAll('-', '');
+      constancia_rec = 'CR-${fecha_compacta.isNotEmpty ? fecha_compacta : 'REF'}-${id_valor.toString().padLeft(2, '0')}';
     }
 
     return RefrigerioModelo(

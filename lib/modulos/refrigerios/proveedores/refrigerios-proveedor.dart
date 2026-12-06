@@ -174,12 +174,11 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
     }
 
     final cuerpo_firma = {
-      'becario_id': usuario.id,
-      'becario_nombre': usuario.nombre,
+      'nombre_becario': usuario.nombre,
+      'fecha_hora': ahora.toIso8601String(),
       'hora_recojo': hora_str,
-      'codigo_constancia': codigo,
+      'recogido': true,
       'comentario': comentario ?? 'Recibido a conformidad',
-      'fecha_recojo': ahora.toIso8601String(),
     };
 
     try {
@@ -198,7 +197,11 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
         final datos = jsonDecode(respuesta.body);
         if (datos is Map<String, dynamic>) {
-          final actualizado = RefrigerioModelo.desdeJson(datos);
+          var actualizado = RefrigerioModelo.desdeJson(datos);
+          if (actualizado.codigo_constancia == null ||
+              actualizado.codigo_constancia!.isEmpty) {
+            actualizado = actualizado.copiarCon(codigo_constancia: codigo);
+          }
           state = state.map((r) => r.id == id_refrigerio ? actualizado : r).toList();
         } else {
           await cargarRefrigerios();
@@ -223,7 +226,11 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
           ),
         );
         final firmas_actuales = List<Map<String, dynamic>>.from(actual.firmas_conformidad)
-          ..add(cuerpo_firma);
+          ..add({
+            'becario_id': usuario.id,
+            ...cuerpo_firma,
+            'codigo_constancia': codigo,
+          });
         final url_put = '${ApiConstantes.RUTA_BASE}/api/refrigerios/$id_refrigerio';
         final resp_put = await http
             .put(
@@ -237,6 +244,16 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
           return null;
         }
       }
+
+      try {
+        final error_json = jsonDecode(respuesta.body);
+        if (error_json is Map) {
+          final msg = error_json['mensaje'] ?? error_json['message'];
+          if (msg != null && msg.toString().trim().isNotEmpty) {
+            return msg is List ? msg.join(', ') : msg.toString();
+          }
+        }
+      } catch (_) {}
 
       return 'El servidor rechazó el registro (${respuesta.statusCode})';
     } catch (_) {

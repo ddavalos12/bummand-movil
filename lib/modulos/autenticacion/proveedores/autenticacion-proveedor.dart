@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../nucleo/utilidades/resultado.dart';
 import '../modelos/usuario-modelo.dart';
 import '../repositorios/autenticacion-repositorio.dart';
+import '../servicios/biometria-servicio.dart';
 
 final autenticacion_repositorio_proveedor = Provider<AutenticacionRepositorio>((ref) {
   return AutenticacionRepositorio();
@@ -55,6 +56,33 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
       state = state.copiarCon(cargando: false, error: resultado.error);
       return false;
     }
+  }
+
+  Future<EstadoBiometria> obtenerEstadoBiometria() {
+    return _repositorio.obtenerEstadoBiometria();
+  }
+
+  Future<bool> iniciarSesionConBiometria() async {
+    state = state.copiarCon(cargando: true, limpiar_error: true);
+
+    final resultado = await _repositorio.iniciarSesionConBiometria();
+
+    if (resultado.exito && resultado.datos != null) {
+      state = state.copiarCon(cargando: false, usuario: resultado.datos);
+      return true;
+    }
+
+    if (resultado.error == BiometriaServicio.CODIGO_CANCELADO) {
+      state = state.copiarCon(cargando: false, limpiar_error: true);
+      return false;
+    }
+
+    state = state.copiarCon(cargando: false, error: resultado.error);
+    return false;
+  }
+
+  Future<void> desvincularBiometria() {
+    return _repositorio.desvincularBiometria();
   }
 
   Future<Resultado<UsuarioModelo>> refrescarMiPerfil() async {

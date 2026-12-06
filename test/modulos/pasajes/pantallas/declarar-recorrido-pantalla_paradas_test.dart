@@ -36,6 +36,10 @@ void main() {
 
         expect(find.text('Siguiente: Vuelta →'), findsNothing);
         expect(find.text('Agregar parada intermedia'), findsNothing);
+        expect(find.text('TARIFA DEL TRAMO (La Paz y El Alto)'), findsNothing);
+        expect(find.text('Agregar tramo de tarifa (transbordo)'), findsNothing);
+        expect(find.text('Tarifa del tramo'), findsNWidgets(3));
+        expect(find.text('Total automático del pasaje'), findsOneWidget);
 
         expect(
           find.text('1 · Salida / Origen (puedes escribirlo desde la oficina)'),
@@ -86,7 +90,7 @@ void main() {
         await probador.pump(const Duration(seconds: 5));
         await probador.pumpAndSettle();
 
-        // 6. Verificar alternancia opcional de "Otra ruta" y modo "Solo ida"
+        // 6. Verificar alternancia opcional de "Otra ruta" y ausencia de selector manual "Solo ida"
         await probador.ensureVisible(find.text('Otra ruta'));
         await probador.tap(find.text('Otra ruta'));
         await probador.pumpAndSettle();
@@ -103,10 +107,7 @@ void main() {
           findsNothing,
         );
 
-        await probador.ensureVisible(find.text('Solo ida'));
-        await probador.tap(find.text('Solo ida'));
-        await probador.pumpAndSettle();
-        expect(find.text('Otra ruta'), findsNothing);
+        expect(find.text('Solo ida'), findsNothing);
       },
     );
   });

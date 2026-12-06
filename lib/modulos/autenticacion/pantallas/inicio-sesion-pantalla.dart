@@ -7,6 +7,7 @@ import '../../../nucleo/tema/colores.dart';
 import '../../../widgets-comunes/tarjeta-spotlight.dart';
 import '../../../widgets-comunes/boton-juicy.dart';
 import '../proveedores/autenticacion-proveedor.dart';
+import '../servicios/biometria-servicio.dart';
 import '../verificacion_post_login_vista.dart';
 import '../../asistencia/proveedores/asistencia-proveedor.dart';
 import '../../inicio/pantallas/inicio-pantalla.dart';
@@ -26,6 +27,8 @@ class _InicioSesionPantallaState extends ConsumerState<InicioSesionPantalla>
   final _contrasena_controlador = TextEditingController();
   bool _ocultar_contrasena = true;
   String? _error_local;
+  EstadoBiometria _estado_biometria = const EstadoBiometria();
+  bool _verificando_biometria = false;
   late final AnimationController _animacion_controlador;
 
   @override
@@ -35,6 +38,17 @@ class _InicioSesionPantallaState extends ConsumerState<InicioSesionPantalla>
       vsync: this,
       duration: const Duration(seconds: 6),
     )..repeat();
+    _cargarEstadoBiometria();
+  }
+
+  Future<void> _cargarEstadoBiometria() async {
+    final estado = await ref
+        .read(autenticacion_proveedor.notifier)
+        .obtenerEstadoBiometria();
+    if (!mounted) return;
+    setState(() {
+      _estado_biometria = estado;
+    });
   }
 
   @override
@@ -43,6 +57,34 @@ class _InicioSesionPantallaState extends ConsumerState<InicioSesionPantalla>
     _correo_controlador.dispose();
     _contrasena_controlador.dispose();
     super.dispose();
+  }
+
+  Future<void> _navegarDespuesDeInicioSesion() async {
+    ref.invalidate(perfil_proveedor);
+    final repo = ref.read(autenticacion_repositorio_proveedor);
+    final estado_confirmacion = await repo.consultarEstadoConfirmacion();
+
+    if (!mounted) return;
+
+    final bool debe_confirmar =
+        estado_confirmacion.exito &&
+        (estado_confirmacion.datos?['debe_confirmar'] == true);
+
+    if (debe_confirmar) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => const VerificacionPostLoginVista(),
+        ),
+        (_) => false,
+      );
+    } else {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => const InicioPantalla(),
+        ),
+        (_) => false,
+      );
+    }
   }
 
   void _iniciarSesion() async {
@@ -65,32 +107,163 @@ class _InicioSesionPantallaState extends ConsumerState<InicioSesionPantalla>
         .iniciarSesion(correo, contrasena);
 
     if (exito && mounted) {
-      ref.invalidate(perfil_proveedor);
-      final repo = ref.read(autenticacion_repositorio_proveedor);
-      final estado_confirmacion = await repo.consultarEstadoConfirmacion();
-
-      if (!mounted) return;
-
-      final bool debe_confirmar =
-          estado_confirmacion.exito &&
-          (estado_confirmacion.datos?['debe_confirmar'] == true);
-
-      if (debe_confirmar) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => const VerificacionPostLoginVista(),
-          ),
-          (_) => false,
-        );
-      } else {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => const InicioPantalla(),
-          ),
-          (_) => false,
-        );
-      }
+      await _navegarDespuesDeInicioSesion();
     }
+  }
+
+  Future<void> _iniciarSesionConBiometria() async {
+    if (_verificando_biometria) return;
+    setState(() {
+      _error_local = null;
+      _verificando_biometria = true;
+    });
+
+    final exito = await ref
+        .read(autenticacion_proveedor.notifier)
+        .iniciarSesionConBiometria();
+
+    if (!mounted) return;
+    setState(() {
+      _verificando_biometria = false;
+    });
+
+    if (exito) {
+      await _navegarDespuesDeInicioSesion();
+    } else {
+      await _cargarEstadoBiometria();
+    }
+  }
+
+  Widget _construirSeccionBiometria(bool cargando_actual) {
+    if (!_estado_biometria.dispositivo_compatible) {
+      return const SizedBox.shrink();
+    }
+
+    if (_estado_biometria.puedeIngresarConHuella) {
+      final cuenta_etiqueta =
+          (_estado_biometria.nombre_vinculado != null &&
+                  _estado_biometria.nombre_vinculado!.isNotEmpty)
+              ? _estado_biometria.nombre_vinculado!
+              : (_estado_biometria.correo_vinculado ?? '');
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 12),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: (cargando_actual || _verificando_biometria)
+                  ? null
+                  : _iniciarSesionConBiometria,
+              borderRadius: BorderRadius.circular(16),
+              child: Ink(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      BumandColores.azulMarinoProfundo.withValues(alpha: 0.08),
+                      BumandColores.azulCieloSuave.withValues(alpha: 0.14),
+                    ],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: BumandColores.azulCieloSuave.withValues(alpha: 0.65),
+                    width: 1.4,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: BumandColores.azulMarinoProfundo
+                            .withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.fingerprint,
+                        color: BumandColores.azulMarinoProfundo,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            "Ingresar con Huella Digital",
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: BumandColores.azulMarinoProfundo,
+                            ),
+                          ),
+                          if (cuenta_etiqueta.isNotEmpty)
+                            Text(
+                              cuenta_etiqueta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: BumandColores.azulPetroleo,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: BumandColores.azulCieloSuave.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: BumandColores.azulCieloSuave.withValues(alpha: 0.35),
+          ),
+        ),
+        child: const Row(
+          children: [
+            Icon(
+              Icons.fingerprint,
+              color: BumandColores.azulMarinoProfundo,
+              size: 22,
+            ),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                "Inicia sesión una vez con tu correo y contraseña para activar el ingreso con Huella Digital.",
+                style: TextStyle(
+                  fontSize: 12,
+                  color: BumandColores.azulMarinoSecundario,
+                  fontWeight: FontWeight.w500,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _construirCampoTexto({
@@ -430,6 +603,7 @@ class _InicioSesionPantallaState extends ConsumerState<InicioSesionPantalla>
                           ),
                         ),
                       ),
+                      _construirSeccionBiometria(estado_auth.cargando),
                       const SizedBox(height: 22),
 
                       // Enlace a Registro

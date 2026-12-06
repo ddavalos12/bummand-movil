@@ -33,7 +33,7 @@ void main() {
       expect(find.text('Declarar recorrido'), findsOneWidget);
       expect(find.text('Ruta del viaje'), findsOneWidget);
       expect(find.text('Ida y vuelta'), findsWidgets);
-      expect(find.text('Solo ida'), findsOneWidget);
+      expect(find.text('Solo ida'), findsNothing);
       expect(find.byIcon(Icons.location_on), findsWidgets);
       expect(find.text('Guardar recorrido del día'), findsOneWidget);
     });

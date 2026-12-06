@@ -50,7 +50,7 @@ void main() {
 
         expect(find.text('Ruta del viaje'), findsOneWidget);
         expect(find.text('Ida y vuelta'), findsWidgets);
-        expect(find.text('Solo ida'), findsOneWidget);
+        expect(find.text('Solo ida'), findsNothing);
 
         expect(find.text('Tipo de actividad'), findsOneWidget);
         expect(find.text('Prácticas'), findsOneWidget);

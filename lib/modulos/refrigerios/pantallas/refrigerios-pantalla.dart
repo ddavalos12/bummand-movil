@@ -79,7 +79,11 @@ class RefrigeriosPantalla extends ConsumerWidget {
 
             // Tarjeta Hero del Refrigerio Activo de la Jornada
             if (refrigerio_activo != null) ...[
-              _construirHeroRefrigerioActivo(context, refrigerio_activo),
+              _construirHeroRefrigerioActivo(
+                context,
+                refrigerio_activo,
+                turno_dupla,
+              ),
               const SizedBox(height: 16),
             ],
 
@@ -476,8 +480,15 @@ class RefrigeriosPantalla extends ConsumerWidget {
   // =========================================================================
   // HERO: Refrigerio del Día para Recojo de Ración
   // =========================================================================
-  Widget _construirHeroRefrigerioActivo(BuildContext context, RefrigerioModelo item) {
-    final ya_recogido = item.recogido;
+  Widget _construirHeroRefrigerioActivo(
+    BuildContext context,
+    RefrigerioModelo item,
+    InfoTurnoDupla turno_dupla,
+  ) {
+    final ya_recogido = item.estaRecogidoPor(
+      becario_id: turno_dupla.mi_id,
+      nombre: turno_dupla.mi_nombre,
+    );
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -729,6 +740,10 @@ class RefrigeriosPantalla extends ConsumerWidget {
       becario_id: turno_dupla.mi_id,
       nombre: turno_dupla.mi_nombre,
     );
+    final recogido_por_mi = item.estaRecogidoPor(
+      becario_id: turno_dupla.mi_id,
+      nombre: turno_dupla.mi_nombre,
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -761,16 +776,16 @@ class RefrigeriosPantalla extends ConsumerWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: item.recogido
+                  color: recogido_por_mi
                       ? const Color(0xFFD1FAE5)
                       : BumandColores.azulMarinoProfundo.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
-                  item.recogido
+                  recogido_por_mi
                       ? Icons.check_circle_outline_rounded
                       : Icons.lunch_dining_rounded,
-                  color: item.recogido
+                  color: recogido_por_mi
                       ? const Color(0xFF059669)
                       : BumandColores.azulMarinoProfundo,
                   size: 20,
@@ -824,7 +839,7 @@ class RefrigeriosPantalla extends ConsumerWidget {
                   ],
                 ),
               ),
-              _construirBadgeEstado(item),
+              _construirBadgeEstado(item, recogido_por_mi),
             ],
           ),
           const SizedBox(height: 12),
@@ -999,7 +1014,7 @@ class RefrigeriosPantalla extends ConsumerWidget {
               ],
 
               // Botón de Constancia o Recojo
-              if (item.recogido) ...[
+              if (recogido_por_mi) ...[
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     shape: RoundedRectangleBorder(
@@ -1152,7 +1167,7 @@ class RefrigeriosPantalla extends ConsumerWidget {
     );
   }
 
-  Widget _construirBadgeEstado(RefrigerioModelo item) {
+  Widget _construirBadgeEstado(RefrigerioModelo item, bool recogido_por_mi) {
     if (item.estado == 'aprobado_administracion') {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1189,7 +1204,7 @@ class RefrigeriosPantalla extends ConsumerWidget {
       );
     }
 
-    if (item.recogido) {
+    if (recogido_por_mi) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(

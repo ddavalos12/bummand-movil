@@ -5,11 +5,14 @@ import 'package:bumand_movil/nucleo/utilidades/resultado.dart';
 import 'package:bumand_movil/modulos/autenticacion/modelos/usuario-modelo.dart';
 import 'package:bumand_movil/modulos/autenticacion/repositorios/autenticacion-repositorio.dart';
 import 'package:bumand_movil/modulos/autenticacion/proveedores/autenticacion-proveedor.dart';
+import 'package:bumand_movil/modulos/autenticacion/servicios/biometria-servicio.dart';
 import 'package:bumand_movil/modulos/autenticacion/pantallas/inicio-sesion-pantalla.dart';
 import 'package:bumand_movil/modulos/autenticacion/verificacion_post_login_vista.dart';
 
 class RepositorioSimulado extends AutenticacionRepositorio {
   Resultado<UsuarioModelo>? resultado_configurado;
+  EstadoBiometria estado_biometria_configurado = const EstadoBiometria();
+  Resultado<UsuarioModelo>? resultado_biometria_configurado;
 
   @override
   Future<Resultado<UsuarioModelo>> iniciarSesion(
@@ -18,6 +21,17 @@ class RepositorioSimulado extends AutenticacionRepositorio {
   ) async {
     return resultado_configurado ??
         Resultado.fallido('Credenciales incorrectas');
+  }
+
+  @override
+  Future<EstadoBiometria> obtenerEstadoBiometria() async {
+    return estado_biometria_configurado;
+  }
+
+  @override
+  Future<Resultado<UsuarioModelo>> iniciarSesionConBiometria() async {
+    return resultado_biometria_configurado ??
+        Resultado.fallido(BiometriaServicio.CODIGO_CANCELADO);
   }
 
   @override
@@ -140,5 +154,86 @@ void main() {
       expect(find.byType(VerificacionPostLoginVista), findsOneWidget);
       expect(find.byType(InicioSesionPantalla), findsNothing);
     });
+
+    testWidgets(
+      'Muestra boton de Huella Digital e inicia sesion cuando hay cuenta vinculada',
+      (WidgetTester probador) async {
+        final repo_simulado = RepositorioSimulado();
+        repo_simulado.estado_biometria_configurado = const EstadoBiometria(
+          dispositivo_compatible: true,
+          biometria_disponible: true,
+          cuenta_vinculada: true,
+          correo_vinculado: 'valeria@bumand.bo',
+          nombre_vinculado: 'Valeria Ramos',
+        );
+        repo_simulado.resultado_biometria_configurado = Resultado.exitoso(
+          const UsuarioModelo(
+            id: 1,
+            nombre: 'Valeria Ramos',
+            correo: 'valeria@bumand.bo',
+            rol: 'becario',
+            token: 'token-jwt-biometria',
+          ),
+        );
+
+        await probador.pumpWidget(
+          ProviderScope(
+            overrides: [
+              autenticacion_repositorio_proveedor
+                  .overrideWithValue(repo_simulado),
+            ],
+            child: const MaterialApp(
+              home: InicioSesionPantalla(),
+            ),
+          ),
+        );
+
+        await probador.pump();
+        await probador.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('Ingresar con Huella Digital'), findsOneWidget);
+        expect(find.byIcon(Icons.fingerprint), findsOneWidget);
+
+        await probador.ensureVisible(find.text('Ingresar con Huella Digital'));
+        await probador.tap(find.text('Ingresar con Huella Digital'));
+        await probador.pump();
+        await probador.pump(const Duration(milliseconds: 500));
+
+        expect(find.byType(VerificacionPostLoginVista), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Muestra indicacion amigable de activacion de huella cuando aun no hay cuenta vinculada',
+      (WidgetTester probador) async {
+        final repo_simulado = RepositorioSimulado();
+        repo_simulado.estado_biometria_configurado = const EstadoBiometria(
+          dispositivo_compatible: true,
+          biometria_disponible: true,
+          cuenta_vinculada: false,
+        );
+
+        await probador.pumpWidget(
+          ProviderScope(
+            overrides: [
+              autenticacion_repositorio_proveedor
+                  .overrideWithValue(repo_simulado),
+            ],
+            child: const MaterialApp(
+              home: InicioSesionPantalla(),
+            ),
+          ),
+        );
+
+        await probador.pump();
+        await probador.pump(const Duration(milliseconds: 200));
+
+        expect(
+          find.textContaining('activar el ingreso con Huella Digital'),
+          findsOneWidget,
+        );
+        expect(find.text('Ingresar con Huella Digital'), findsNothing);
+      },
+    );
   });
 }

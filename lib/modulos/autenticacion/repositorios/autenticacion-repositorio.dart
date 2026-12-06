@@ -6,12 +6,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../nucleo/constantes/api-constantes.dart';
 import '../../../nucleo/utilidades/resultado.dart';
 import '../modelos/usuario-modelo.dart';
+import '../servicios/biometria-servicio.dart';
 
 class AutenticacionRepositorio {
   final http.Client _cliente_http;
+  final BiometriaServicio _biometria_servicio;
 
-  AutenticacionRepositorio({http.Client? cliente_http})
-      : _cliente_http = cliente_http ?? http.Client();
+  AutenticacionRepositorio({
+    http.Client? cliente_http,
+    BiometriaServicio? biometria_servicio,
+  })  : _cliente_http = cliente_http ?? http.Client(),
+        _biometria_servicio = biometria_servicio ?? BiometriaServicio();
 
   static const String _CLAVE_TOKEN = 'token';
   static const String _CLAVE_USUARIO_ID = 'usuario_id';
@@ -74,6 +79,12 @@ class AutenticacionRepositorio {
         );
       }
       await _guardarSesion(usuario);
+      await _biometria_servicio.guardarCredencialesSeguras(
+        correo: correo_limpio,
+        contrasena: contrasena,
+        token: usuario.token,
+        nombre: usuario.nombre,
+      );
       return Resultado.exitoso(usuario);
     } catch (error_capturado) {
       return Resultado.fallido('No se pudo conectar con el servidor: $error_capturado');
@@ -150,6 +161,12 @@ class AutenticacionRepositorio {
 
       final usuario = UsuarioModelo.desdeJson(datos);
       await _guardarSesion(usuario);
+      await _biometria_servicio.guardarCredencialesSeguras(
+        correo: correo_limpio,
+        contrasena: contrasena,
+        token: usuario.token,
+        nombre: usuario.nombre,
+      );
       return Resultado.exitoso(usuario);
     } catch (error_capturado) {
       return Resultado.fallido('No se pudo conectar con el servidor: $error_capturado');
@@ -225,6 +242,45 @@ class AutenticacionRepositorio {
     await preferencias.remove(_CLAVE_USUARIO_CI);
     await preferencias.remove(_CLAVE_USUARIO_UNIVERSIDAD);
     await preferencias.remove(_CLAVE_USUARIO_ESTADO);
+  }
+
+  Future<EstadoBiometria> obtenerEstadoBiometria() {
+    return _biometria_servicio.obtenerEstado();
+  }
+
+  Future<void> desvincularBiometria() {
+    return _biometria_servicio.limpiarCredencialesSeguras();
+  }
+
+  Future<Resultado<UsuarioModelo>> iniciarSesionConBiometria() async {
+    final resultado_biometria =
+        await _biometria_servicio.autenticarYObtenerCredenciales();
+    if (!resultado_biometria.exito || resultado_biometria.datos == null) {
+      return Resultado.fallido(
+        resultado_biometria.error ??
+            'No se pudo verificar la identidad biométrica.',
+      );
+    }
+
+    final credenciales = resultado_biometria.datos!;
+    final resultado_login = await iniciarSesion(
+      credenciales.correo,
+      credenciales.contrasena,
+    );
+
+    if (!resultado_login.exito) {
+      final error_texto = (resultado_login.error ?? '').toLowerCase();
+      if (error_texto.contains('credencial') ||
+          error_texto.contains('contraseña') ||
+          error_texto.contains('inválid')) {
+        await _biometria_servicio.limpiarCredencialesSeguras();
+        return Resultado.fallido(
+          'Tu contraseña cambió o la sesión expiró. Inicia sesión una vez con tu correo y contraseña para actualizar la huella.',
+        );
+      }
+    }
+
+    return resultado_login;
   }
 
   Future<String?> obtenerToken() async {
@@ -529,6 +585,7 @@ class AutenticacionRepositorio {
       );
 
       if (resp.statusCode == 200 || resp.statusCode == 201) {
+        await _biometria_servicio.actualizarContrasenaSegura(nueva_contrasena);
         return Resultado.exitoso('Contraseña actualizada exitosamente');
       } else {
         final datos = jsonDecode(resp.body);

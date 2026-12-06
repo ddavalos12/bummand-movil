@@ -341,7 +341,8 @@ class EvaluacionesRepositorio {
     final cliente_http = _obtenerCliente();
     try {
       final cabeceras = await _cabeceras();
-      final ruta = '${ApiConstantes.RUTA_BASE}/evaluaciones/receptor/mentor-qr';
+      final ruta =
+          '${ApiConstantes.RUTA_BASE}/api/evaluaciones/receptor/mentor-qr';
 
       final cuerpo = <String, dynamic>{
         'becario_id': becario_id,

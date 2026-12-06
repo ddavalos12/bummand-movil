@@ -31,11 +31,13 @@ class _ParadaRuta {
 }
 
 class _TramoTarifa {
+  final String clave_tramo;
   double monto;
   String? nombre;
   final TextEditingController controlador_personalizado;
 
   _TramoTarifa({
+    required this.clave_tramo,
     required this.monto,
     this.nombre,
     required this.controlador_personalizado,
@@ -69,6 +71,9 @@ class _DeclararRecorridoPantallaState
     extends ConsumerState<DeclararRecorridoPantalla> {
   static const _CLAVE_ORIGEN = "pasajes_ultimo_origen";
   static const _CLAVE_DESTINO = "pasajes_ultimo_destino";
+  static const _OPCION_SIN_TARIFA = "Sin tarifa / Mismo transporte (Bs 0.00)";
+  static const _OPCION_OTRO_MONTO = "Otro (escribir monto)...";
+  static const _PLACEHOLDER_CARGANDO_TARIFA = "Cargando tarifa...";
 
   final _clave_formulario = GlobalKey<FormState>();
   final _apoyo_controlador = TextEditingController();
@@ -84,7 +89,6 @@ class _DeclararRecorridoPantallaState
   int? _id_recorrido_ida_hoy;
   int? _id_recorrido_vuelta_hoy;
 
-  bool _solo_ida_seleccionado = false;
   bool _vuelta_personalizada = false;
   DateTime? _hora_llegada_gps;
 
@@ -98,10 +102,29 @@ class _DeclararRecorridoPantallaState
   late final _ParadaRuta _salida_vuelta;
   late final _ParadaRuta _llegada_vuelta;
 
-  final List<_TramoTarifa> _tramos_ida = [];
-  final List<_TramoTarifa> _tramos_vuelta = [];
+  late final _TramoTarifa _tarifa_salida_ida;
+  late final _TramoTarifa _tarifa_intermedio_ida;
+  late final _TramoTarifa _tarifa_llegada_ida;
+  late final _TramoTarifa _tarifa_salida_vuelta;
+  late final _TramoTarifa _tarifa_intermedio_vuelta;
+  late final _TramoTarifa _tarifa_llegada_vuelta;
 
-  List<Map<String, dynamic>> _tarifas = [];
+  List<_TramoTarifa> get _tramos_ida => [
+        _tarifa_salida_ida,
+        _tarifa_intermedio_ida,
+        _tarifa_llegada_ida,
+      ];
+
+  List<_TramoTarifa> get _tramos_vuelta => [
+        _tarifa_salida_vuelta,
+        _tarifa_intermedio_vuelta,
+        _tarifa_llegada_vuelta,
+      ];
+
+  List<Map<String, dynamic>> _tarifas = [
+    {"nombre": _OPCION_SIN_TARIFA, "monto": 0.0, "costo_bs": 0.0},
+    {"nombre": _OPCION_OTRO_MONTO, "monto": 0.0, "costo_bs": 0.0},
+  ];
   bool _cargando_tarifas = false;
 
   final Map<String, String> _cache_nominatim = {};
@@ -118,7 +141,7 @@ class _DeclararRecorridoPantallaState
     return modalidad == 'solo_ida';
   }
 
-  bool get _esSoloIdaEfectivo => _esSoloIdaRestringido || _solo_ida_seleccionado;
+  bool get _esSoloIdaEfectivo => _esSoloIdaRestringido;
 
   @override
   void initState() {
@@ -141,19 +164,42 @@ class _DeclararRecorridoPantallaState
     );
     _llegada_vuelta = _ParadaRuta(controlador: TextEditingController());
 
-    _tramos_ida.add(
-      _TramoTarifa(
-        monto: 0.0,
-        nombre: "Cargando tarifa...",
-        controlador_personalizado: TextEditingController(text: "0.00"),
-      ),
+    _tarifa_salida_ida = _TramoTarifa(
+      clave_tramo: 'salida',
+      monto: 0.0,
+      nombre: _PLACEHOLDER_CARGANDO_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
     );
-    _tramos_vuelta.add(
-      _TramoTarifa(
-        monto: 0.0,
-        nombre: "Cargando tarifa...",
-        controlador_personalizado: TextEditingController(text: "0.00"),
-      ),
+    _tarifa_intermedio_ida = _TramoTarifa(
+      clave_tramo: 'intermedio',
+      monto: 0.0,
+      nombre: _OPCION_SIN_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
+    );
+    _tarifa_llegada_ida = _TramoTarifa(
+      clave_tramo: 'llegada',
+      monto: 0.0,
+      nombre: _OPCION_SIN_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
+    );
+
+    _tarifa_salida_vuelta = _TramoTarifa(
+      clave_tramo: 'salida',
+      monto: 0.0,
+      nombre: _PLACEHOLDER_CARGANDO_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
+    );
+    _tarifa_intermedio_vuelta = _TramoTarifa(
+      clave_tramo: 'intermedio',
+      monto: 0.0,
+      nombre: _OPCION_SIN_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
+    );
+    _tarifa_llegada_vuelta = _TramoTarifa(
+      clave_tramo: 'llegada',
+      monto: 0.0,
+      nombre: _OPCION_SIN_TARIFA,
+      controlador_personalizado: TextEditingController(text: "0.00"),
     );
 
     _cargarTarifas();
@@ -253,7 +299,10 @@ class _DeclararRecorridoPantallaState
               (raw['nombre'] ?? raw['medio_transporte'] ?? 'Transporte')
                   .toString()
                   .trim();
-          if (medio_base == "Otro (escribir monto)...") continue;
+          if (medio_base == _OPCION_OTRO_MONTO ||
+              medio_base == _OPCION_SIN_TARIFA) {
+            continue;
+          }
           final desc = (raw['descripcion'] ?? '').toString().trim();
           final id_val = raw['id'];
           final monto_val = double.tryParse(
@@ -281,7 +330,8 @@ class _DeclararRecorridoPantallaState
         }
 
         final primera_tarifa = lista.isNotEmpty ? lista.first : null;
-        lista.add({"nombre": "Otro (escribir monto)...", "monto": 0.0});
+        lista.add({"nombre": _OPCION_SIN_TARIFA, "monto": 0.0, "costo_bs": 0.0});
+        lista.add({"nombre": _OPCION_OTRO_MONTO, "monto": 0.0, "costo_bs": 0.0});
 
         setState(() {
           _tarifas = lista;
@@ -291,28 +341,39 @@ class _DeclararRecorridoPantallaState
             final nombre_defecto = primera_tarifa["nombre"] as String;
             final monto_defecto = (primera_tarifa["monto"] as num).toDouble();
 
-            for (final tramo in _tramos_ida) {
-              final existe = _tarifas.any((t) => t["nombre"] == tramo.nombre);
-              if (!existe) {
-                tramo.nombre = nombre_defecto;
-                tramo.monto = monto_defecto;
-                tramo.controlador_personalizado.text =
-                    monto_defecto.toStringAsFixed(2);
-              }
+            if (_tarifa_salida_ida.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+              _tarifa_salida_ida.nombre = nombre_defecto;
+              _tarifa_salida_ida.monto = monto_defecto;
+              _tarifa_salida_ida.controlador_personalizado.text =
+                  monto_defecto.toStringAsFixed(2);
             }
-            for (final tramo in _tramos_vuelta) {
-              final existe = _tarifas.any((t) => t["nombre"] == tramo.nombre);
-              if (!existe && tramo.nombre != "Ida en reversa") {
-                tramo.nombre = nombre_defecto;
-                tramo.monto = monto_defecto;
-                tramo.controlador_personalizado.text =
-                    monto_defecto.toStringAsFixed(2);
-              }
+            if (_tarifa_salida_vuelta.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+              _tarifa_salida_vuelta.nombre = nombre_defecto;
+              _tarifa_salida_vuelta.monto = monto_defecto;
+              _tarifa_salida_vuelta.controlador_personalizado.text =
+                  monto_defecto.toStringAsFixed(2);
+            }
+          } else {
+            if (_tarifa_salida_ida.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+              _tarifa_salida_ida.nombre = _OPCION_SIN_TARIFA;
+              _tarifa_salida_ida.monto = 0.0;
+            }
+            if (_tarifa_salida_vuelta.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+              _tarifa_salida_vuelta.nombre = _OPCION_SIN_TARIFA;
+              _tarifa_salida_vuelta.monto = 0.0;
             }
           }
         });
       } else {
-        setState(() => _cargando_tarifas = false);
+        setState(() {
+          _cargando_tarifas = false;
+          if (_tarifa_salida_ida.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+            _tarifa_salida_ida.nombre = _OPCION_SIN_TARIFA;
+          }
+          if (_tarifa_salida_vuelta.nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+            _tarifa_salida_vuelta.nombre = _OPCION_SIN_TARIFA;
+          }
+        });
       }
     }
   }
@@ -348,6 +409,110 @@ class _DeclararRecorridoPantallaState
         .where((s) => s.isNotEmpty)
         .toList();
     return segmentos.length > 1 ? segmentos.reversed.join(' → ') : limpio;
+  }
+
+  void _reiniciarTramoTarifa(_TramoTarifa tramo) {
+    tramo.nombre = _OPCION_SIN_TARIFA;
+    tramo.monto = 0.0;
+    tramo.controlador_personalizado.text = "0.00";
+  }
+
+  void _asignarTramoTarifa(
+    _TramoTarifa tramo, {
+    required String nombre_raw,
+    required double monto,
+  }) {
+    if (monto <= 0) {
+      _reiniciarTramoTarifa(tramo);
+      return;
+    }
+    final limpio = nombre_raw.trim();
+    final coincide_catalogo = _tarifas.any((t) => t["nombre"] == limpio);
+    tramo.monto = monto;
+    tramo.controlador_personalizado.text = monto.toStringAsFixed(2);
+    if (limpio.isEmpty ||
+        limpio == _OPCION_OTRO_MONTO ||
+        limpio.toLowerCase() == 'otro') {
+      tramo.nombre = _OPCION_OTRO_MONTO;
+    } else if (coincide_catalogo) {
+      tramo.nombre = limpio;
+    } else {
+      tramo.nombre = limpio;
+    }
+  }
+
+  void _aplicarTramosDesdeRecorrido(
+    List<_TramoTarifa> destino_tramos,
+    RecorridoModelo rec,
+  ) {
+    for (final t in destino_tramos) {
+      _reiniciarTramoTarifa(t);
+    }
+
+    List<Map<String, dynamic>> tramos_data = [];
+    if (rec.detalle_tramos_json != null && rec.detalle_tramos_json!.isNotEmpty) {
+      try {
+        final json_data =
+            jsonDecode(rec.detalle_tramos_json!) as Map<String, dynamic>;
+        if (json_data['tramos'] is List) {
+          tramos_data = (json_data['tramos'] as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        }
+      } catch (_) {}
+    }
+
+    if (tramos_data.isNotEmpty) {
+      final tiene_clave_tramo = tramos_data.any(
+        (item) => (item['tramo'] ?? '').toString().trim().isNotEmpty,
+      );
+
+      if (tiene_clave_tramo) {
+        for (final item in tramos_data) {
+          final clave = (item['tramo'] ?? '').toString().trim().toLowerCase();
+          final monto = double.tryParse(item['monto']?.toString() ?? '') ?? 0.0;
+          final nombre = item['nombre']?.toString() ?? '';
+          final indice = clave == 'salida'
+              ? 0
+              : (clave == 'intermedio'
+                  ? 1
+                  : (clave == 'llegada' ? 2 : -1));
+          if (indice >= 0 && indice < destino_tramos.length) {
+            _asignarTramoTarifa(
+              destino_tramos[indice],
+              nombre_raw: nombre,
+              monto: monto,
+            );
+          }
+        }
+      } else {
+        for (int i = 0; i < tramos_data.length; i++) {
+          final item = tramos_data[i];
+          final monto = double.tryParse(item['monto']?.toString() ?? '') ?? 0.0;
+          final nombre = item['nombre']?.toString() ?? '';
+          if (i < destino_tramos.length) {
+            _asignarTramoTarifa(
+              destino_tramos[i],
+              nombre_raw: nombre,
+              monto: monto,
+            );
+          } else {
+            final ultimo = destino_tramos.last;
+            _asignarTramoTarifa(
+              ultimo,
+              nombre_raw: _OPCION_OTRO_MONTO,
+              monto: ultimo.monto + monto,
+            );
+          }
+        }
+      }
+    } else if (rec.tarifa > 0 && destino_tramos.isNotEmpty) {
+      _asignarTramoTarifa(
+        destino_tramos.first,
+        nombre_raw: rec.medio_transporte ?? "",
+        monto: rec.tarifa,
+      );
+    }
   }
 
   Position? _construirPosicion(double? lat, double? lng) {
@@ -481,52 +646,7 @@ class _DeclararRecorridoPantallaState
         } catch (_) {}
       }
 
-      List<Map<String, dynamic>> tramos_data = [];
-      if (ida.detalle_tramos_json != null &&
-          ida.detalle_tramos_json!.isNotEmpty) {
-        try {
-          final json_data =
-              jsonDecode(ida.detalle_tramos_json!) as Map<String, dynamic>;
-          if (json_data['tramos'] is List) {
-            tramos_data = (json_data['tramos'] as List)
-                .map((e) => Map<String, dynamic>.from(e as Map))
-                .toList();
-          }
-        } catch (_) {}
-      }
-      if (tramos_data.isNotEmpty) {
-        for (final t in _tramos_ida) {
-          t.dispose();
-        }
-        _tramos_ida.clear();
-        for (final item in tramos_data) {
-          final monto = double.tryParse(item['monto']?.toString() ?? '') ?? 0.0;
-          final nombre = item['nombre']?.toString() ?? '';
-          _tramos_ida.add(
-            _TramoTarifa(
-              monto: monto,
-              nombre: nombre,
-              controlador_personalizado:
-                  TextEditingController(text: monto.toStringAsFixed(2)),
-            ),
-          );
-        }
-      } else if (ida.tarifa > 0) {
-        for (final t in _tramos_ida) {
-          t.dispose();
-        }
-        _tramos_ida.clear();
-        _tramos_ida.add(
-          _TramoTarifa(
-            monto: ida.tarifa,
-            nombre: ida.medio_transporte ?? "",
-            controlador_personalizado:
-                TextEditingController(text: ida.tarifa.toStringAsFixed(2)),
-          ),
-        );
-      }
-
-      _solo_ida_seleccionado = vuelta == null;
+      _aplicarTramosDesdeRecorrido(_tramos_ida, ida);
     }
 
     if (vuelta != null && ida != null) {
@@ -558,50 +678,7 @@ class _DeclararRecorridoPantallaState
           _construirPosicion(vuelta.lat_destino, vuelta.lng_destino);
       _llegada_vuelta.confirmada = _llegada_vuelta.posicion_gps != null;
 
-      List<Map<String, dynamic>> tramos_data = [];
-      if (vuelta.detalle_tramos_json != null &&
-          vuelta.detalle_tramos_json!.isNotEmpty) {
-        try {
-          final json_data =
-              jsonDecode(vuelta.detalle_tramos_json!) as Map<String, dynamic>;
-          if (json_data['tramos'] is List) {
-            tramos_data = (json_data['tramos'] as List)
-                .map((e) => Map<String, dynamic>.from(e as Map))
-                .toList();
-          }
-        } catch (_) {}
-      }
-      if (tramos_data.isNotEmpty) {
-        for (final t in _tramos_vuelta) {
-          t.dispose();
-        }
-        _tramos_vuelta.clear();
-        for (final item in tramos_data) {
-          final monto = double.tryParse(item['monto']?.toString() ?? '') ?? 0.0;
-          final nombre = item['nombre']?.toString() ?? '';
-          _tramos_vuelta.add(
-            _TramoTarifa(
-              monto: monto,
-              nombre: nombre,
-              controlador_personalizado:
-                  TextEditingController(text: monto.toStringAsFixed(2)),
-            ),
-          );
-        }
-      } else if (vuelta.tarifa > 0) {
-        for (final t in _tramos_vuelta) {
-          t.dispose();
-        }
-        _tramos_vuelta.clear();
-        _tramos_vuelta.add(
-          _TramoTarifa(
-            monto: vuelta.tarifa,
-            nombre: vuelta.medio_transporte ?? "",
-            controlador_personalizado:
-                TextEditingController(text: vuelta.tarifa.toStringAsFixed(2)),
-          ),
-        );
-      }
+      _aplicarTramosDesdeRecorrido(_tramos_vuelta, vuelta);
     }
 
     setState(() {});
@@ -889,6 +966,48 @@ class _DeclararRecorridoPantallaState
     return tramos.fold(0.0, (acc, t) => acc + t.monto);
   }
 
+  String _nombreTramoNormalizado(_TramoTarifa tramo) {
+    final nombre = (tramo.nombre ?? '').trim();
+    if (nombre == _OPCION_OTRO_MONTO) return 'Otro';
+    if (nombre == _OPCION_SIN_TARIFA || nombre == _PLACEHOLDER_CARGANDO_TARIFA) {
+      return '';
+    }
+    return nombre;
+  }
+
+  String _construirMediosConcatenados(List<_TramoTarifa> tramos) {
+    final medios = tramos
+        .where((t) => t.monto > 0)
+        .map(_nombreTramoNormalizado)
+        .where((n) => n.isNotEmpty)
+        .toSet();
+    return medios.isNotEmpty ? medios.join(" + ") : "";
+  }
+
+  List<Map<String, dynamic>> _construirListaTramosDetalle({
+    required List<_TramoTarifa> tramos,
+    required String calle_salida,
+    required String calle_intermedio,
+    required String calle_llegada,
+  }) {
+    final resultado = <Map<String, dynamic>>[];
+    for (final t in tramos) {
+      if (t.monto <= 0) continue;
+      final calle = t.clave_tramo == 'salida'
+          ? calle_salida
+          : (t.clave_tramo == 'intermedio' ? calle_intermedio : calle_llegada);
+      resultado.add({
+        "tramo": t.clave_tramo,
+        if (calle.isNotEmpty) "calle": calle,
+        "nombre": _nombreTramoNormalizado(t).isNotEmpty
+            ? _nombreTramoNormalizado(t)
+            : "Otro",
+        "monto": t.monto,
+      });
+    }
+    return resultado;
+  }
+
   String _formatearHora(DateTime dt) {
     final hh = dt.hour.toString().padLeft(2, '0');
     final mm = dt.minute.toString().padLeft(2, '0');
@@ -915,19 +1034,11 @@ class _DeclararRecorridoPantallaState
         }
         final subtotal_ida = _calcularSubtotal(_tramos_ida);
         if (_calcularSubtotal(_tramos_vuelta) <= 0 && subtotal_ida > 0) {
-          for (final t in _tramos_vuelta) {
-            t.dispose();
-          }
-          _tramos_vuelta.clear();
-          for (final t in _tramos_ida) {
-            _tramos_vuelta.add(
-              _TramoTarifa(
-                monto: t.monto,
-                nombre: t.nombre,
-                controlador_personalizado:
-                    TextEditingController(text: t.monto.toStringAsFixed(2)),
-              ),
-            );
+          for (int i = 0; i < _tramos_ida.length; i++) {
+            _tramos_vuelta[i].nombre = _tramos_ida[i].nombre;
+            _tramos_vuelta[i].monto = _tramos_ida[i].monto;
+            _tramos_vuelta[i].controlador_personalizado.text =
+                _tramos_ida[i].monto.toStringAsFixed(2);
           }
         }
       }
@@ -1022,12 +1133,7 @@ class _DeclararRecorridoPantallaState
     final calles_ida =
         tramo_intermedio_ida.isNotEmpty ? tramo_intermedio_ida : null;
 
-    final medios_ida_set = _tramos_ida
-        .map((t) => t.nombre ?? "")
-        .where((n) => n.isNotEmpty)
-        .toSet();
-    final medios_ida =
-        medios_ida_set.isNotEmpty ? medios_ida_set.join(" + ") : "";
+    final medios_ida = _construirMediosConcatenados(_tramos_ida);
 
     final detalle_ida_json = jsonEncode({
       "sentido": "ida",
@@ -1036,9 +1142,12 @@ class _DeclararRecorridoPantallaState
       "calles_paradas": [origen, destino],
       if (tramo_intermedio_ida.isNotEmpty)
         "tramo_intermedio": tramo_intermedio_ida,
-      "tramos": _tramos_ida
-          .map((t) => {"nombre": t.nombre ?? "", "monto": t.monto})
-          .toList(),
+      "tramos": _construirListaTramosDetalle(
+        tramos: _tramos_ida,
+        calle_salida: origen,
+        calle_intermedio: tramo_intermedio_ida,
+        calle_llegada: destino,
+      ),
     });
 
     final tipo_actividad_api = _tipo_actividad == 'Acciones de Servicio'
@@ -1074,21 +1183,20 @@ class _DeclararRecorridoPantallaState
     if (incluir_vuelta && total_vuelta > 0) {
       final calles_vuelta =
           intermedio_vuelta.isNotEmpty ? intermedio_vuelta : null;
-      final medios_vuelta_set = tramos_vuelta_efectivos
-          .map((t) => t.nombre ?? "")
-          .where((n) => n.isNotEmpty)
-          .toSet();
       final medios_vuelta =
-          medios_vuelta_set.isNotEmpty ? medios_vuelta_set.join(" + ") : "";
+          _construirMediosConcatenados(tramos_vuelta_efectivos);
 
       final detalle_vuelta_json = jsonEncode({
         "sentido": "vuelta",
         "calles_paradas": [origen_vuelta, destino_vuelta],
         if (intermedio_vuelta.isNotEmpty)
           "tramo_intermedio": intermedio_vuelta,
-        "tramos": tramos_vuelta_efectivos
-            .map((t) => {"nombre": t.nombre ?? "", "monto": t.monto})
-            .toList(),
+        "tramos": _construirListaTramosDetalle(
+          tramos: tramos_vuelta_efectivos,
+          calle_salida: origen_vuelta,
+          calle_intermedio: intermedio_vuelta,
+          calle_llegada: destino_vuelta,
+        ),
       });
 
       final lat_origen_vuelta = _vuelta_personalizada
@@ -1482,77 +1590,6 @@ class _DeclararRecorridoPantallaState
             ],
           ),
 
-          if (!_esSoloIdaRestringido) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: BumandColores.fondoPantalla,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() => _solo_ida_seleccionado = false),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(
-                          color: !_solo_ida_seleccionado
-                              ? BumandColores.AZUL_DIACONIA
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          "Ida y vuelta",
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: !_solo_ida_seleccionado
-                                ? Colors.white
-                                : const Color(0xFF475569),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() {
-                        _solo_ida_seleccionado = true;
-                        _vuelta_personalizada = false;
-                      }),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(
-                          color: _solo_ida_seleccionado
-                              ? BumandColores.AZUL_DIACONIA
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          "Solo ida",
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: _solo_ida_seleccionado
-                                ? Colors.white
-                                : const Color(0xFF475569),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-
           const SizedBox(height: 14),
 
           _construirCajaSalidaLibre(
@@ -1561,12 +1598,14 @@ class _DeclararRecorridoPantallaState
             otro_extremo: _llegada_ida,
             identificador_gps: 'salida_ida',
             pista: "Ej: Av. Juan Pablo II, Villa Adela",
+            tarifa_tramo: _tarifa_salida_ida,
           ),
 
           _construirCampoTramoIntermedio(
             controlador: _tramo_intermedio_ida_controlador,
             titulo: "2 · Tramo intermedio / Transbordo (opcional, sin GPS)",
             pista: "Ej: Ceja, Av. 6 de Marzo",
+            tarifa_tramo: _tarifa_intermedio_ida,
           ),
 
           _construirCajaLlegadaGps(
@@ -1575,76 +1614,7 @@ class _DeclararRecorridoPantallaState
             otro_extremo: _salida_ida,
             identificador_gps: 'llegada_ida',
             pista: "Ej: Oficina Central Diaconía",
-          ),
-
-          const Divider(height: 20),
-
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                "TARIFA DEL TRAMO (La Paz y El Alto)",
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF475569),
-                ),
-              ),
-              Text(
-                "Bs ${subtotal_ida.toStringAsFixed(2)}",
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: BumandColores.AZUL_DIACONIA,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          for (int t = 0; t < _tramos_ida.length; t++)
-            _construirSelectorTarifaTramo(_tramos_ida[t], () {
-              if (_tramos_ida.length > 1) {
-                setState(() {
-                  _tramos_ida[t].dispose();
-                  _tramos_ida.removeAt(t);
-                });
-              }
-            }),
-
-          TextButton.icon(
-            onPressed: () {
-              setState(() {
-                final tarifa_inicial = _tarifas.firstWhere(
-                  (t) => t["nombre"] != "Otro (escribir monto)...",
-                  orElse: () => {
-                    "nombre": "Otro (escribir monto)...",
-                    "monto": 0.0,
-                  },
-                );
-                final monto_ini = double.tryParse(
-                      (tarifa_inicial["monto"] ??
-                              tarifa_inicial["costo_bs"] ??
-                              '0')
-                          .toString(),
-                    ) ??
-                    0.0;
-                _tramos_ida.add(
-                  _TramoTarifa(
-                    monto: monto_ini,
-                    nombre: tarifa_inicial["nombre"] as String,
-                    controlador_personalizado: TextEditingController(
-                      text: monto_ini.toStringAsFixed(2),
-                    ),
-                  ),
-                );
-              });
-            },
-            icon: const Icon(Icons.add_road, size: 16),
-            label: const Text("Agregar tramo de tarifa (transbordo)"),
-            style: TextButton.styleFrom(
-              foregroundColor: BumandColores.AZUL_DIACONIA,
-            ),
+            tarifa_tramo: _tarifa_llegada_ida,
           ),
 
           if (!_esSoloIdaEfectivo) ...[
@@ -1667,8 +1637,8 @@ class _DeclararRecorridoPantallaState
                   Expanded(
                     child: Text(
                       _vuelta_personalizada
-                          ? "Vuelta personalizada activa (Bs ${subtotal_vuelta.toStringAsFixed(2)})"
-                          : "La vuelta se registra automáticamente en sentido inverso (Bs ${subtotal_ida.toStringAsFixed(2)})",
+                          ? "Vuelta personalizada activa"
+                          : "La vuelta se registra automáticamente en sentido inverso",
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: Color(0xFF334155),
@@ -1727,11 +1697,13 @@ class _DeclararRecorridoPantallaState
                       otro_extremo: _llegada_vuelta,
                       identificador_gps: 'salida_vuelta',
                       pista: "Ej: Oficina Central Diaconía",
+                      tarifa_tramo: _tarifa_salida_vuelta,
                     ),
                     _construirCampoTramoIntermedio(
                       controlador: _tramo_intermedio_vuelta_controlador,
                       titulo: "Tramo intermedio de vuelta (opcional)",
                       pista: "Ej: Ceja",
+                      tarifa_tramo: _tarifa_intermedio_vuelta,
                     ),
                     _construirCajaSalidaLibre(
                       titulo: "Llegada de vuelta",
@@ -1739,25 +1711,8 @@ class _DeclararRecorridoPantallaState
                       otro_extremo: _salida_vuelta,
                       identificador_gps: 'llegada_vuelta',
                       pista: "Ej: Villa Adela, El Alto",
+                      tarifa_tramo: _tarifa_llegada_vuelta,
                     ),
-                    const Text(
-                      "Tarifa de la vuelta",
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF475569),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    for (int t = 0; t < _tramos_vuelta.length; t++)
-                      _construirSelectorTarifaTramo(_tramos_vuelta[t], () {
-                        if (_tramos_vuelta.length > 1) {
-                          setState(() {
-                            _tramos_vuelta[t].dispose();
-                            _tramos_vuelta.removeAt(t);
-                          });
-                        }
-                      }),
                   ],
                 ),
               ),
@@ -1774,6 +1729,7 @@ class _DeclararRecorridoPantallaState
     required _ParadaRuta otro_extremo,
     required String identificador_gps,
     required String pista,
+    required _TramoTarifa tarifa_tramo,
   }) {
     final capturando = _capturando_gps_id == identificador_gps;
     final tiene_gps = parada.posicion_gps != null;
@@ -1889,6 +1845,8 @@ class _DeclararRecorridoPantallaState
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          _construirSelectorTarifaInline(tarifa_tramo),
         ],
       ),
     );
@@ -1900,6 +1858,7 @@ class _DeclararRecorridoPantallaState
     required _ParadaRuta otro_extremo,
     required String identificador_gps,
     required String pista,
+    required _TramoTarifa tarifa_tramo,
   }) {
     final capturando = _capturando_gps_id == identificador_gps;
     final tiene_gps = parada.posicion_gps != null;
@@ -2030,6 +1989,8 @@ class _DeclararRecorridoPantallaState
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          _construirSelectorTarifaInline(tarifa_tramo),
         ],
       ),
     );
@@ -2380,6 +2341,7 @@ class _DeclararRecorridoPantallaState
     required TextEditingController controlador,
     required String titulo,
     required String pista,
+    required _TramoTarifa tarifa_tramo,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2448,100 +2410,143 @@ class _DeclararRecorridoPantallaState
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          _construirSelectorTarifaInline(tarifa_tramo),
         ],
       ),
     );
   }
 
-  Widget _construirSelectorTarifaTramo(
-    _TramoTarifa tramo,
-    VoidCallback alEliminar,
-  ) {
+  Widget _construirSelectorTarifaInline(_TramoTarifa tramo) {
+    final tiene_monto = tramo.monto > 0;
+    final valor_seleccionado =
+        _tarifas.any((p) => p["nombre"] == tramo.nombre) ? tramo.nombre : null;
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: tiene_monto
+              ? BumandColores.azulMarinoProfundo.withValues(alpha: 0.35)
+              : BumandColores.bordeNeutro,
+        ),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _tarifas.any((p) => p["nombre"] == tramo.nombre)
-                        ? tramo.nombre
-                        : null,
-                    hint: Text(
-                      tramo.nombre != null && tramo.nombre!.isNotEmpty
-                          ? (tramo.nombre == "Otro (escribir monto)..."
-                              ? "Otro (Bs ${tramo.monto.toStringAsFixed(2)})"
-                              : tramo.nombre!)
-                          : (_cargando_tarifas
-                              ? "Cargando tarifas oficiales..."
-                              : "Selecciona una tarifa..."),
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    isExpanded: true,
-                    items: [
-                      ..._tarifas.map((p) {
-                        final nombre = p["nombre"] as String;
-                        final monto = double.tryParse(
-                              (p["monto"] ?? p["costo_bs"] ?? '0').toString(),
-                            ) ??
-                            0.0;
-                        final desc = (p["descripcion"] ?? "").toString().trim();
-                        final etiqueta = nombre == "Otro (escribir monto)..."
-                            ? nombre
-                            : (desc.isNotEmpty && !nombre.contains(desc)
-                                ? "Bs ${monto.toStringAsFixed(2)} — $nombre · $desc"
-                                : "Bs ${monto.toStringAsFixed(2)} — $nombre");
-                        return DropdownMenuItem<String>(
-                          value: nombre,
-                          child: Text(
-                            etiqueta,
-                            style: const TextStyle(fontSize: 12.5),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }),
-                    ],
-                    onChanged: (nuevoNombre) {
-                      if (nuevoNombre != null) {
-                        final item = _tarifas.firstWhere(
-                          (p) => p["nombre"] == nuevoNombre,
-                          orElse: () => {"nombre": nuevoNombre, "monto": 0.0},
-                        );
-                        final monto = double.tryParse(
-                              (item["monto"] ?? item["costo_bs"] ?? '0')
-                                  .toString(),
-                            ) ??
-                            0.0;
-                        setState(() {
-                          tramo.nombre = nuevoNombre;
-                          if (nuevoNombre != "Otro (escribir monto)...") {
-                            tramo.monto = monto;
-                            tramo.controlador_personalizado.text =
-                                monto.toStringAsFixed(2);
-                          }
-                        });
-                      }
-                    },
+              Icon(
+                Icons.payments_outlined,
+                size: 14,
+                color: tiene_monto
+                    ? BumandColores.azulMarinoProfundo
+                    : BumandColores.textoSecundario,
+              ),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  "Tarifa del tramo",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF475569),
                   ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.delete_outline, size: 18),
-                visualDensity: VisualDensity.compact,
-                onPressed: alEliminar,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: tiene_monto
+                      ? BumandColores.azulMarinoProfundo.withValues(alpha: 0.1)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  "Bs ${tramo.monto.toStringAsFixed(2)}",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: tiene_monto
+                        ? BumandColores.azulMarinoProfundo
+                        : const Color(0xFF64748B),
+                  ),
+                ),
               ),
             ],
           ),
-          if (tramo.nombre == "Otro (escribir monto)...") ...[
-            const SizedBox(height: 8),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: valor_seleccionado,
+              isDense: true,
+              hint: Text(
+                tramo.nombre != null &&
+                        tramo.nombre!.isNotEmpty &&
+                        tramo.nombre != _PLACEHOLDER_CARGANDO_TARIFA
+                    ? (tramo.nombre == _OPCION_OTRO_MONTO
+                        ? "Otro (Bs ${tramo.monto.toStringAsFixed(2)})"
+                        : "${tramo.nombre!} (Bs ${tramo.monto.toStringAsFixed(2)})")
+                    : (_cargando_tarifas
+                        ? "Cargando tarifas oficiales..."
+                        : "Selecciona una tarifa..."),
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
+              ),
+              isExpanded: true,
+              items: _tarifas.map((p) {
+                final nombre = p["nombre"] as String;
+                final monto = double.tryParse(
+                      (p["monto"] ?? p["costo_bs"] ?? '0').toString(),
+                    ) ??
+                    0.0;
+                final desc = (p["descripcion"] ?? "").toString().trim();
+                final String etiqueta;
+                if (nombre == _OPCION_OTRO_MONTO ||
+                    nombre == _OPCION_SIN_TARIFA) {
+                  etiqueta = nombre;
+                } else if (desc.isNotEmpty && !nombre.contains(desc)) {
+                  etiqueta = "Bs ${monto.toStringAsFixed(2)} — $nombre · $desc";
+                } else {
+                  etiqueta = "Bs ${monto.toStringAsFixed(2)} — $nombre";
+                }
+                return DropdownMenuItem<String>(
+                  value: nombre,
+                  child: Text(
+                    etiqueta,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: nombre == _OPCION_SIN_TARIFA
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFF1E293B),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+              }).toList(),
+              onChanged: (nuevo_nombre) {
+                if (nuevo_nombre == null) return;
+                final item = _tarifas.firstWhere(
+                  (p) => p["nombre"] == nuevo_nombre,
+                  orElse: () => {"nombre": nuevo_nombre, "monto": 0.0},
+                );
+                final monto = double.tryParse(
+                      (item["monto"] ?? item["costo_bs"] ?? '0').toString(),
+                    ) ??
+                    0.0;
+                setState(() {
+                  tramo.nombre = nuevo_nombre;
+                  if (nuevo_nombre != _OPCION_OTRO_MONTO) {
+                    tramo.monto = monto;
+                    tramo.controlador_personalizado.text =
+                        monto.toStringAsFixed(2);
+                  }
+                });
+              },
+            ),
+          ),
+          if (tramo.nombre == _OPCION_OTRO_MONTO) ...[
+            const SizedBox(height: 6),
             Row(
               children: [
                 const Text(
@@ -2561,7 +2566,7 @@ class _DeclararRecorridoPantallaState
                         vertical: 8,
                       ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       hintText: "0.00",
                     ),
@@ -2576,8 +2581,8 @@ class _DeclararRecorridoPantallaState
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    "Ingresa el monto del tramo",
-                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                    "Ingresa el monto de este tramo",
+                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                   ),
                 ),
               ],
@@ -2622,21 +2627,26 @@ class _DeclararRecorridoPantallaState
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                "Monto total del pasaje",
+                "Total automático del pasaje",
                 style: TextStyle(
                   color: Color(0xFFBEE3F8),
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              Text(
-                _esSoloIdaEfectivo
-                    ? "Solo ida: Bs ${subtotal_ida.toStringAsFixed(2)}"
-                    : "Ida Bs ${subtotal_ida.toStringAsFixed(2)} + Vuelta Bs ${subtotal_vuelta.toStringAsFixed(2)}",
-                style: const TextStyle(
-                  color: Color(0xFFBEE3F8),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  _esSoloIdaEfectivo ? "Solo ida" : "Ida y vuelta",
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -2684,11 +2694,7 @@ class _DeclararRecorridoPantallaState
         origen_crudo.isNotEmpty ? origen_crudo : "Salida por definir";
     final destino_txt =
         destino_crudo.isNotEmpty ? destino_crudo : "Oficina / Llegada";
-    final medios_txt = _tramos_ida
-        .map((t) => t.nombre ?? "")
-        .where((n) => n.isNotEmpty)
-        .toSet()
-        .join(" + ");
+    final medios_txt = _construirMediosConcatenados(_tramos_ida);
     final tiene_gps_llegada = _llegada_ida.posicion_gps != null;
 
     return Container(
