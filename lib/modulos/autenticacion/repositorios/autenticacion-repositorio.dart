@@ -20,6 +20,7 @@ class AutenticacionRepositorio {
 
   static const String _CLAVE_TOKEN = 'token';
   static const String _CLAVE_USUARIO_ID = 'usuario_id';
+  static const String _CLAVE_USUARIO_BECARIO_ID = 'usuario_becario_id';
   static const String _CLAVE_USUARIO_NOMBRE = 'usuario_nombre';
   static const String _CLAVE_USUARIO_CORREO = 'usuario_correo';
   static const String _CLAVE_USUARIO_ROL = 'usuario_rol';
@@ -177,6 +178,11 @@ class AutenticacionRepositorio {
     final preferencias = await SharedPreferences.getInstance();
     await preferencias.setString(_CLAVE_TOKEN, usuario.token);
     await preferencias.setInt(_CLAVE_USUARIO_ID, usuario.id);
+    if (usuario.becario_id != null && usuario.becario_id! > 0) {
+      await preferencias.setInt(_CLAVE_USUARIO_BECARIO_ID, usuario.becario_id!);
+    } else {
+      await preferencias.remove(_CLAVE_USUARIO_BECARIO_ID);
+    }
     await preferencias.setString(_CLAVE_USUARIO_NOMBRE, usuario.nombre);
     await preferencias.setString(_CLAVE_USUARIO_CORREO, usuario.correo);
     await preferencias.setString(_CLAVE_USUARIO_ROL, usuario.rol);
@@ -230,6 +236,7 @@ class AutenticacionRepositorio {
     final preferencias = await SharedPreferences.getInstance();
     await preferencias.remove(_CLAVE_TOKEN);
     await preferencias.remove(_CLAVE_USUARIO_ID);
+    await preferencias.remove(_CLAVE_USUARIO_BECARIO_ID);
     await preferencias.remove(_CLAVE_USUARIO_NOMBRE);
     await preferencias.remove(_CLAVE_USUARIO_CORREO);
     await preferencias.remove(_CLAVE_USUARIO_ROL);
@@ -309,6 +316,7 @@ class AutenticacionRepositorio {
     }
 
     final id = preferencias.getInt(_CLAVE_USUARIO_ID) ?? 0;
+    final becario_id = preferencias.getInt(_CLAVE_USUARIO_BECARIO_ID);
     final nombre = preferencias.getString(_CLAVE_USUARIO_NOMBRE) ?? '';
     final correo = preferencias.getString(_CLAVE_USUARIO_CORREO) ?? '';
     final correo_alternativo =
@@ -326,6 +334,7 @@ class AutenticacionRepositorio {
 
     return UsuarioModelo(
       id: id,
+      becario_id: becario_id,
       nombre: nombre,
       correo: correo,
       rol: rol,

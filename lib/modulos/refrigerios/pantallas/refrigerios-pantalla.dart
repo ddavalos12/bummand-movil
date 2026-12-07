@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../nucleo/tema/colores.dart';
 import '../../../widgets-comunes/barra-superior-bumand.dart';
+import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../modelos/refrigerio-modelo.dart';
 import '../proveedores/refrigerios-proveedor.dart';
 import '../widgets/constancia-recojo-modal.dart';
@@ -22,6 +23,9 @@ class RefrigeriosPantalla extends ConsumerWidget {
     final total_programados = ref.watch(total_refrigerios_programados_proveedor);
     final porcentaje = ref.watch(porcentaje_recojo_proveedor);
     final filtro_estado = ref.watch(filtro_estado_recojo_proveedor);
+    final rol_usuario =
+        ref.watch(autenticacion_proveedor).usuario?.rol.toLowerCase().trim() ?? 'becario';
+    final es_becario = rol_usuario == 'becario';
 
     return Scaffold(
       backgroundColor: BumandColores.fondo,
@@ -41,34 +45,6 @@ class RefrigeriosPantalla extends ConsumerWidget {
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 80),
           children: [
-            // =========================================================
-            // ACCESO DIRECTO DESTACADO: REGISTRAR RACIONES DE REFRIGERIO
-            // =========================================================
-            Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: BumandColores.amarilloRadiante,
-                  foregroundColor: BumandColores.azulMarinoSecundario,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  elevation: 2,
-                ),
-                onPressed: () => RendirRefrigerioModal.mostrar(context),
-                icon: const Icon(Icons.soup_kitchen_rounded, size: 22, color: BumandColores.azulMarinoSecundario),
-                label: Text(
-                  'Registrar Raciones de Refrigerio',
-                  style: GoogleFonts.montserrat(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: BumandColores.azulMarinoSecundario,
-                  ),
-                ),
-              ),
-            ),
             // =========================================================
             // AVISO DESTACADO AL BECARIO: SI ES ENCARGADO ESTE VIERNES
             // =========================================================
@@ -187,7 +163,9 @@ class RefrigeriosPantalla extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Historial de Refrigerios y Duplas',
+                  es_becario
+                      ? 'Mis Turnos y Rendiciones de Dupla'
+                      : 'Historial de Refrigerios y Duplas',
                   style: GoogleFonts.montserrat(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -225,13 +203,27 @@ class RefrigeriosPantalla extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'No se encontraron refrigerios',
+                      es_becario
+                          ? 'Aún no tienes turnos asignados'
+                          : 'No se encontraron refrigerios',
                       style: GoogleFonts.montserrat(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: BumandColores.negro,
                       ),
                     ),
+                    if (es_becario) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Solo los dos becarios de la dupla designada para cada viernes pueden visualizar y registrar su refrigerio asignado.',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.montserrat(
+                          fontSize: 11.5,
+                          color: BumandColores.textoSecundario,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -449,29 +441,30 @@ class RefrigeriosPantalla extends ConsumerWidget {
           ],
 
           // Botón para Registrar o Editar la Rendición de Ingredientes
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: BumandColores.amarilloRadiante,
-              foregroundColor: BumandColores.azulMarinoSecundario,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          if (ref_item.estado != 'aprobado_administracion')
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: BumandColores.amarilloRadiante,
+                foregroundColor: BumandColores.azulMarinoSecundario,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                elevation: 2,
               ),
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              elevation: 2,
-            ),
-            onPressed: () => RendirRefrigerioModal.mostrar(context, ref_item),
-            icon: const Icon(Icons.receipt_long_rounded, size: 20),
-            label: Text(
-              ya_rendido
-                  ? 'Editar Menú e Ingredientes (Solicitud 100%)'
-                  : 'Registrar Menú e Ingredientes (Solicitar Devolución 100%)',
-              style: GoogleFonts.poppins(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
+              onPressed: () => RendirRefrigerioModal.mostrar(context, ref_item),
+              icon: const Icon(Icons.receipt_long_rounded, size: 20),
+              label: Text(
+                ya_rendido
+                    ? 'Editar Menú e Ingredientes (Solicitud 100%)'
+                    : 'Registrar Menú e Ingredientes (Solicitar Devolución 100%)',
+                style: GoogleFonts.poppins(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+                textAlign: TextAlign.center,
               ),
-              textAlign: TextAlign.center,
             ),
-          ),
         ],
       ),
     );
@@ -736,12 +729,13 @@ class RefrigeriosPantalla extends ConsumerWidget {
     RefrigerioModelo item,
     InfoTurnoDupla turno_dupla,
   ) {
+    final int? becario_id_filtro = turno_dupla.mi_id > 0 ? turno_dupla.mi_id : null;
     final soy_parte = item.esParteDeLaDupla(
-      becario_id: turno_dupla.mi_id,
+      becario_id: becario_id_filtro,
       nombre: turno_dupla.mi_nombre,
     );
     final recogido_por_mi = item.estaRecogidoPor(
-      becario_id: turno_dupla.mi_id,
+      becario_id: becario_id_filtro,
       nombre: turno_dupla.mi_nombre,
     );
 
@@ -982,8 +976,8 @@ class RefrigeriosPantalla extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Si soy parte de la dupla, botón de editar/ver rendición
-              if (soy_parte) ...[
+              // Si soy parte de la dupla y aún no fue aprobado, botón de editar/rendición
+              if (soy_parte && item.estado != 'aprobado_administracion') ...[
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,

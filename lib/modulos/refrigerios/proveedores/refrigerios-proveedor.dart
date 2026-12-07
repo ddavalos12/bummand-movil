@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../nucleo/constantes/api-constantes.dart';
+import '../../autenticacion/modelos/usuario-modelo.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../modelos/refrigerio-modelo.dart';
 
@@ -269,6 +270,9 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
     required List<IngredienteRefrigerioModelo> ingredientes,
     required double costo_total_bs,
     int? cantidad_raciones,
+    String? sede_nombre,
+    String? bloque,
+    String? responsable_entrega,
     String? observaciones,
   }) async {
     try {
@@ -276,11 +280,18 @@ class RefrigeriosNotificador extends Notifier<List<RefrigerioModelo>> {
       final url = '${ApiConstantes.RUTA_BASE}/api/refrigerios/$id/rendir';
 
       final Map<String, dynamic> cuerpo = {
+        'descripcion': menu_detalle,
         'menu_detalle': menu_detalle,
         'modalidad_preparacion': modalidad_preparacion,
         'costo_total_bs': costo_total_bs,
         if (cantidad_raciones != null && cantidad_raciones > 0)
           'cantidad_raciones': cantidad_raciones,
+        if (sede_nombre != null && sede_nombre.trim().isNotEmpty)
+          'sede_nombre': sede_nombre.trim(),
+        if (bloque != null && bloque.trim().isNotEmpty)
+          'bloque': bloque.trim(),
+        if (responsable_entrega != null && responsable_entrega.trim().isNotEmpty)
+          'responsable_entrega': responsable_entrega.trim(),
         'detalle_ingredientes': ingredientes.map((i) => i.aJson()).toList(),
       };
       if (observaciones != null) {
@@ -376,16 +387,39 @@ final filtro_estado_recojo_proveedor =
   FiltroEstadoRecojoNotificador.new,
 );
 
-final refrigerios_filtrados_proveedor = Provider<List<RefrigerioModelo>>((ref) {
+bool _esRegistroVisibleParaUsuario(
+  RefrigerioModelo registro,
+  UsuarioModelo? usuario,
+) {
+  if (usuario == null) return false;
+  final rol = usuario.rol.toLowerCase().trim();
+  if (rol == 'administrador' || rol == 'supervisor') return true;
+  if (rol != 'becario') return false;
+  return registro.esParteDeLaDupla(
+    becario_id: usuario.becario_id,
+    nombre: usuario.nombre,
+  );
+}
+
+final refrigerios_visibles_usuario_proveedor = Provider<List<RefrigerioModelo>>((ref) {
   final todos = ref.watch(refrigerios_proveedor);
+  final usuario = ref.watch(autenticacion_proveedor).usuario;
+  return todos.where((r) => _esRegistroVisibleParaUsuario(r, usuario)).toList();
+});
+
+final refrigerios_filtrados_proveedor = Provider<List<RefrigerioModelo>>((ref) {
+  final visibles = ref.watch(refrigerios_visibles_usuario_proveedor);
   final busqueda = ref.watch(filtro_busqueda_refrigerios_proveedor).toLowerCase().trim();
   final filtro_estado = ref.watch(filtro_estado_recojo_proveedor);
   final auth = ref.watch(autenticacion_proveedor);
   final usuario = auth.usuario;
+  final becario_id_filtro = usuario?.rol.toLowerCase().trim() == 'becario'
+      ? usuario?.becario_id
+      : null;
 
-  return todos.where((r) {
+  return visibles.where((r) {
     final recogido_por_mi = r.estaRecogidoPor(
-      becario_id: usuario?.id,
+      becario_id: becario_id_filtro,
       nombre: usuario?.nombre,
     );
 
@@ -407,9 +441,22 @@ final refrigerios_filtrados_proveedor = Provider<List<RefrigerioModelo>>((ref) {
 });
 
 final refrigerio_activo_hoy_proveedor = Provider<RefrigerioModelo?>((ref) {
-  final todos = ref.watch(refrigerios_proveedor);
-  if (todos.isEmpty) return null;
-  return todos.first;
+  final visibles = ref.watch(refrigerios_visibles_usuario_proveedor);
+  if (visibles.isEmpty) return null;
+  const prioridades = [
+    'sorteado_programado',
+    'sorteado',
+    'programado',
+    'rendido_pendiente',
+    'rendido',
+    'revisado_supervisor',
+  ];
+  for (final estado in prioridades) {
+    for (final item in visibles) {
+      if (item.estado == estado) return item;
+    }
+  }
+  return visibles.first;
 });
 
 class InfoTurnoDupla {
@@ -442,27 +489,50 @@ class InfoTurnoDupla {
 final turno_dupla_activo_proveedor = Provider<InfoTurnoDupla>((ref) {
   final auth = ref.watch(autenticacion_proveedor);
   final usuario = auth.usuario;
-
-  final mi_id = usuario?.id ?? 0;
-  final mi_nombre = (usuario != null && usuario.nombre.isNotEmpty)
-      ? usuario.nombre
-      : '';
-
-  final todos = ref.watch(refrigerios_proveedor);
-  if (todos.isEmpty) {
+  final es_becario = usuario != null && usuario.rol.toLowerCase().trim() == 'becario';
+  if (!es_becario) {
     return const InfoTurnoDupla(es_encargado: false);
   }
 
-  // Buscar el refrigerio más próximo/activo donde el usuario sea parte de la dupla
-  RefrigerioModelo? refrigerio_turno;
-  for (final ref_item in todos) {
-    if (ref_item.esParteDeLaDupla(becario_id: mi_id, nombre: mi_nombre)) {
-      refrigerio_turno = ref_item;
-      break;
-    }
+  final int? mi_becario_id = usuario.becario_id;
+  final mi_id = mi_becario_id ?? 0;
+  final mi_nombre = usuario.nombre.isNotEmpty ? usuario.nombre : '';
+
+  final visibles = ref.watch(refrigerios_visibles_usuario_proveedor);
+  if (visibles.isEmpty) {
+    return InfoTurnoDupla(
+      es_encargado: false,
+      mi_nombre: mi_nombre,
+      mi_id: mi_id,
+    );
   }
 
-  if (refrigerio_turno == null) {
+  // Priorizar turnos pendientes de rendición o aprobación donde integre la dupla
+  const prioridades = [
+    'sorteado_programado',
+    'sorteado',
+    'programado',
+    'rendido_pendiente',
+    'rendido',
+    'revisado_supervisor',
+  ];
+  RefrigerioModelo? refrigerio_turno;
+  for (final estado in prioridades) {
+    for (final ref_item in visibles) {
+      if (ref_item.estado == estado &&
+          ref_item.esParteDeLaDupla(becario_id: mi_becario_id, nombre: mi_nombre)) {
+        refrigerio_turno = ref_item;
+        break;
+      }
+    }
+    if (refrigerio_turno != null) break;
+  }
+  refrigerio_turno ??= visibles.firstWhere(
+    (ref_item) => ref_item.esParteDeLaDupla(becario_id: mi_becario_id, nombre: mi_nombre),
+    orElse: () => visibles.first,
+  );
+
+  if (!refrigerio_turno.esParteDeLaDupla(becario_id: mi_becario_id, nombre: mi_nombre)) {
     return InfoTurnoDupla(
       es_encargado: false,
       mi_nombre: mi_nombre,
@@ -471,20 +541,23 @@ final turno_dupla_activo_proveedor = Provider<InfoTurnoDupla>((ref) {
   }
 
   final companero = refrigerio_turno.obtenerCompaneroDupla(
-        becario_id: mi_id,
+        becario_id: mi_becario_id,
         nombre: mi_nombre,
       ) ??
       'Compañero de Dupla';
 
   final mi_gasto = refrigerio_turno.gastoPorBecario(
-    becario_id: mi_id,
+    becario_id: mi_becario_id,
     nombre: mi_nombre,
   );
 
   double gasto_comp = 0.0;
   for (final ing in refrigerio_turno.ingredientes) {
-    final no_es_mio = (ing.pagado_por_becario_id != null && ing.pagado_por_becario_id != mi_id) ||
+    final no_es_mio = (mi_becario_id != null &&
+            ing.pagado_por_becario_id != null &&
+            ing.pagado_por_becario_id != mi_becario_id) ||
         (ing.pagado_por_nombre != null &&
+            mi_nombre.isNotEmpty &&
             ing.pagado_por_nombre!.toLowerCase() != mi_nombre.toLowerCase());
     if (no_es_mio) {
       gasto_comp += ing.costo_bs;
@@ -496,9 +569,11 @@ final turno_dupla_activo_proveedor = Provider<InfoTurnoDupla>((ref) {
       refrigerio_turno.estado != 'sorteado_programado';
   final entregada = refrigerio_turno.devolucionEntregada;
   final yo_recibi = entregada &&
-      ((refrigerio_turno.becario_receptor_devolucion_id == mi_id) ||
-          (refrigerio_turno.becario_receptor_devolucion_nombre?.toLowerCase() ==
-              mi_nombre.toLowerCase()));
+      ((mi_becario_id != null &&
+              refrigerio_turno.becario_receptor_devolucion_id == mi_becario_id) ||
+          (mi_nombre.isNotEmpty &&
+              refrigerio_turno.becario_receptor_devolucion_nombre?.toLowerCase() ==
+                  mi_nombre.toLowerCase()));
 
   return InfoTurnoDupla(
     es_encargado: true,
@@ -515,18 +590,21 @@ final turno_dupla_activo_proveedor = Provider<InfoTurnoDupla>((ref) {
 });
 
 final total_refrigerios_recogidos_proveedor = Provider<int>((ref) {
-  final lista = ref.watch(refrigerios_proveedor);
+  final lista = ref.watch(refrigerios_visibles_usuario_proveedor);
   final auth = ref.watch(autenticacion_proveedor);
   final usuario = auth.usuario;
+  final becario_id_filtro = usuario?.rol.toLowerCase().trim() == 'becario'
+      ? usuario?.becario_id
+      : null;
 
   return lista.where((r) => r.estaRecogidoPor(
-    becario_id: usuario?.id,
+    becario_id: becario_id_filtro,
     nombre: usuario?.nombre,
   )).length;
 });
 
 final total_refrigerios_programados_proveedor = Provider<int>((ref) {
-  final lista = ref.watch(refrigerios_proveedor);
+  final lista = ref.watch(refrigerios_visibles_usuario_proveedor);
   return lista.length;
 });
 

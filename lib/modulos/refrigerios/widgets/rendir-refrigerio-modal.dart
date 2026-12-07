@@ -91,7 +91,7 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
     _responsable_ctrl = TextEditingController(
       text: item?.responsable_entrega.isNotEmpty == true
           ? item!.responsable_entrega
-          : (ref.read(autenticacion_proveedor).usuario?.nombre ?? ''),
+          : 'Coordinación General BUMAND',
     );
 
     _observaciones_ctrl = TextEditingController(
@@ -218,6 +218,23 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
       return;
     }
 
+    final usuario_actual = ref.read(autenticacion_proveedor).usuario;
+    final es_admin_o_mentor = usuario_actual != null &&
+        (usuario_actual.rol.toLowerCase().trim() == 'administrador' ||
+            usuario_actual.rol.toLowerCase().trim() == 'supervisor');
+
+    if ((widget.refrigerio == null || widget.refrigerio!.id <= 0) && !es_admin_o_mentor) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Solo los becarios de la dupla designada pueden registrar su turno asignado.',
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
     final calculo = _obtenerCalculoActual();
     final cant = calculo.raciones;
     final unitario = calculo.unitario;
@@ -276,14 +293,18 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
     try {
       bool exito = false;
       if (widget.refrigerio != null && widget.refrigerio!.id > 0) {
+        final titulo_menu = _evento_ctrl.text.trim();
         exito = await ref.read(refrigerios_proveedor.notifier).rendirRefrigerio(
               id: widget.refrigerio!.id,
-              menu_detalle: obs.isNotEmpty ? obs : _evento_ctrl.text.trim(),
+              menu_detalle: titulo_menu.isNotEmpty ? titulo_menu : (obs.isNotEmpty ? obs : 'Refrigerio de Viernes'),
               modalidad_preparacion: widget.refrigerio!.modalidad_preparacion,
               ingredientes: widget.refrigerio!.ingredientes,
               costo_total_bs: total,
               cantidad_raciones: cant,
-              observaciones: obs,
+              sede_nombre: _sede_seleccionada,
+              bloque: _bloque_seleccionado,
+              responsable_entrega: _responsable_ctrl.text.trim(),
+              observaciones: obs.isNotEmpty ? obs : null,
             );
       } else {
         exito = await ref.read(refrigerios_proveedor.notifier).registrarRacionesRefrigerio(datos);
@@ -491,7 +512,7 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
                               _construirEtiqueta('Fecha de Entrega (Viernes)'),
                               const SizedBox(height: 4),
                               InkWell(
-                                onTap: _seleccionarFecha,
+                                onTap: widget.refrigerio != null ? null : _seleccionarFecha,
                                 borderRadius: BorderRadius.circular(12),
                                 child: Container(
                                   height: 44,
@@ -577,71 +598,102 @@ class _RendirRefrigerioModalState extends ConsumerState<RendirRefrigerioModal> {
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _construirEtiqueta('Becario Encargado 1'),
-                                    const SizedBox(height: 4),
-                                    DropdownButtonFormField<String>(
-                                      initialValue: becarios_disponibles.contains(_encargado_1)
-                                          ? _encargado_1
-                                          : (becarios_disponibles.isNotEmpty
-                                              ? becarios_disponibles.first
-                                              : null),
-                                      isExpanded: true,
-                                      style: GoogleFonts.montserrat(
-                                        fontSize: 11,
-                                        color: BumandColores.negro,
-                                      ),
-                                      decoration: _construirDecoracionInput(hint: 'Encargado 1'),
-                                      items: becarios_disponibles
-                                          .map((b) => DropdownMenuItem(
-                                                value: b,
-                                                child: Text(b, overflow: TextOverflow.ellipsis),
-                                              ))
-                                          .toList(),
-                                      onChanged: (val) => setState(() => _encargado_1 = val),
-                                    ),
-                                  ],
-                                ),
+                          if (widget.refrigerio != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: BumandColores.blanco,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: BumandColores.grisClaro),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _construirEtiqueta('Becario Encargado 2'),
-                                    const SizedBox(height: 4),
-                                    DropdownButtonFormField<String>(
-                                      initialValue: becarios_disponibles.contains(_encargado_2)
-                                          ? _encargado_2
-                                          : (becarios_disponibles.length > 1
-                                              ? becarios_disponibles[1]
-                                              : (becarios_disponibles.isNotEmpty
-                                                  ? becarios_disponibles.first
-                                                  : null)),
-                                      isExpanded: true,
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.lock_outline_rounded,
+                                    size: 16,
+                                    color: BumandColores.azulMarinoProfundo,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${_encargado_1 ?? widget.refrigerio?.becario_encargado_1_nombre ?? 'Encargado 1'} y ${_encargado_2 ?? widget.refrigerio?.becario_encargado_2_nombre ?? 'Encargado 2'}',
                                       style: GoogleFonts.montserrat(
-                                        fontSize: 11,
-                                        color: BumandColores.negro,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: BumandColores.azulMarinoSecundario,
                                       ),
-                                      decoration: _construirDecoracionInput(hint: 'Encargado 2'),
-                                      items: becarios_disponibles
-                                          .map((b) => DropdownMenuItem(
-                                                value: b,
-                                                child: Text(b, overflow: TextOverflow.ellipsis),
-                                              ))
-                                          .toList(),
-                                      onChanged: (val) => setState(() => _encargado_2 = val),
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            )
+                          else
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      _construirEtiqueta('Becario Encargado 1'),
+                                      const SizedBox(height: 4),
+                                      DropdownButtonFormField<String>(
+                                        initialValue: becarios_disponibles.contains(_encargado_1)
+                                            ? _encargado_1
+                                            : (becarios_disponibles.isNotEmpty
+                                                ? becarios_disponibles.first
+                                                : null),
+                                        isExpanded: true,
+                                        style: GoogleFonts.montserrat(
+                                          fontSize: 11,
+                                          color: BumandColores.negro,
+                                        ),
+                                        decoration: _construirDecoracionInput(hint: 'Encargado 1'),
+                                        items: becarios_disponibles
+                                            .map((b) => DropdownMenuItem(
+                                                  value: b,
+                                                  child: Text(b, overflow: TextOverflow.ellipsis),
+                                                ))
+                                            .toList(),
+                                        onChanged: (val) => setState(() => _encargado_1 = val),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      _construirEtiqueta('Becario Encargado 2'),
+                                      const SizedBox(height: 4),
+                                      DropdownButtonFormField<String>(
+                                        initialValue: becarios_disponibles.contains(_encargado_2)
+                                            ? _encargado_2
+                                            : (becarios_disponibles.length > 1
+                                                ? becarios_disponibles[1]
+                                                : (becarios_disponibles.isNotEmpty
+                                                    ? becarios_disponibles.first
+                                                    : null)),
+                                        isExpanded: true,
+                                        style: GoogleFonts.montserrat(
+                                          fontSize: 11,
+                                          color: BumandColores.negro,
+                                        ),
+                                        decoration: _construirDecoracionInput(hint: 'Encargado 2'),
+                                        items: becarios_disponibles
+                                            .map((b) => DropdownMenuItem(
+                                                  value: b,
+                                                  child: Text(b, overflow: TextOverflow.ellipsis),
+                                                ))
+                                            .toList(),
+                                        onChanged: (val) => setState(() => _encargado_2 = val),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                         ],
                       ),
                     ),

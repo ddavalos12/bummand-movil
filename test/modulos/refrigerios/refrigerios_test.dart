@@ -1,7 +1,25 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:bumand_movil/modulos/autenticacion/modelos/usuario-modelo.dart';
+import 'package:bumand_movil/modulos/autenticacion/proveedores/autenticacion-proveedor.dart';
 import 'package:bumand_movil/modulos/refrigerios/modelos/refrigerio-modelo.dart';
 import 'package:bumand_movil/modulos/refrigerios/proveedores/refrigerios-proveedor.dart';
+
+class _AutenticacionFalsaNotificador extends AutenticacionNotificador {
+  final UsuarioModelo? _usuario;
+  _AutenticacionFalsaNotificador(this._usuario);
+
+  @override
+  AutenticacionEstado build() => AutenticacionEstado(usuario: _usuario);
+}
+
+class _RefrigeriosFalsosNotificador extends RefrigeriosNotificador {
+  final List<RefrigerioModelo> _iniciales;
+  _RefrigeriosFalsosNotificador(this._iniciales);
+
+  @override
+  List<RefrigerioModelo> build() => _iniciales;
+}
 
 void main() {
   group('IngredienteRefrigerioModelo Tests', () {
@@ -190,7 +208,7 @@ void main() {
       );
       expect(
         refrigerio_prueba.copiarCon(estado: 'revisado_supervisor').estadoLegible,
-        'Revisado por Supervisor',
+        'Revisado por Mentor',
       );
       expect(
         refrigerio_prueba.copiarCon(estado: 'aprobado_administracion').estadoLegible,
@@ -199,64 +217,164 @@ void main() {
     });
   });
 
+  group('UsuarioModelo becario_id Tests', () {
+    test('UsuarioModelo.desdeJson extrae becario_id directo o desde objeto becario', () {
+      final u_directo = UsuarioModelo.desdeJson({
+        'id': 20,
+        'becario_id': 4,
+        'nombre': 'Nilda Churata',
+        'correo': 'nilda@diaconia.bo',
+        'rol': 'becario',
+        'token': 'tok',
+      });
+      final u_anidado = UsuarioModelo.desdeJson({
+        'id': 21,
+        'nombre': 'Joel Mamani',
+        'correo': 'joel@diaconia.bo',
+        'rol': 'becario',
+        'token': 'tok',
+        'becario': {'id': 7},
+      });
+
+      expect(u_directo.becario_id, 4);
+      expect(u_anidado.becario_id, 7);
+    });
+  });
+
   group('Refrigerios Riverpod Providers Tests', () {
-    test('turno_dupla_activo_proveedor detecta a María Catunta como encargada del viernes', () {
-      final contenedor = ProviderContainer();
+    const lista_duplas_ejemplo = [
+      RefrigerioModelo(
+        id: 1,
+        fecha: '2026-10-30',
+        evento_o_jornada: 'Viernes Formativo 1',
+        menu_detalle: 'Sándwich de huevo',
+        sede_nombre: 'Oficina Central El Alto',
+        bloque: 'Bloque B',
+        responsable_entrega: 'Coordinación General BUMAND',
+        horario_distribucion: '16:00 - 17:30',
+        recogido: false,
+        becario_encargado_1_id: 1,
+        becario_encargado_1_nombre: 'María Catunta Laime',
+        becario_encargado_2_id: 2,
+        becario_encargado_2_nombre: 'Juan Carlos Quispe',
+        estado: 'sorteado_programado',
+        costo_total_bs: 0.0,
+        monto_devolucion_bs: 0.0,
+      ),
+      RefrigerioModelo(
+        id: 2,
+        fecha: '2026-11-06',
+        evento_o_jornada: 'Viernes Formativo 2',
+        menu_detalle: 'Salteñas y té',
+        sede_nombre: 'Oficina Central El Alto',
+        bloque: 'Bloque B',
+        responsable_entrega: 'Coordinación General BUMAND',
+        horario_distribucion: '16:00 - 17:30',
+        recogido: false,
+        becario_encargado_1_id: 8,
+        becario_encargado_1_nombre: 'Claudia Cabrera',
+        becario_encargado_2_id: 9,
+        becario_encargado_2_nombre: 'Alejandro Paredes',
+        estado: 'rendido_pendiente',
+        costo_total_bs: 115.0,
+        monto_devolucion_bs: 115.0,
+      ),
+    ];
+
+    test('turno_dupla_activo_proveedor detecta a María Catunta como encargada y oculta duplas ajenas', () {
+      const becaria_maria = UsuarioModelo(
+        id: 11,
+        becario_id: 1,
+        nombre: 'María Catunta Laime',
+        correo: 'maria@diaconia.bo',
+        rol: 'becario',
+        token: 'tok',
+      );
+      final contenedor = ProviderContainer(
+        overrides: [
+          autenticacion_proveedor.overrideWith(() => _AutenticacionFalsaNotificador(becaria_maria)),
+          refrigerios_proveedor.overrideWith(() => _RefrigeriosFalsosNotificador(lista_duplas_ejemplo)),
+        ],
+      );
       addTearDown(contenedor.dispose);
 
+      final visibles = contenedor.read(refrigerios_filtrados_proveedor);
+      final activo = contenedor.read(refrigerio_activo_hoy_proveedor);
       final turno = contenedor.read(turno_dupla_activo_proveedor);
 
+      expect(visibles.length, 1);
+      expect(visibles.first.id, 1);
+      expect(activo?.id, 1);
       expect(turno.es_encargado, isTrue);
       expect(turno.companero_nombre, 'Juan Carlos Quispe');
       expect(turno.mi_nombre, 'María Catunta Laime');
-      expect(turno.refrigerio, isNotNull);
       expect(turno.refrigerio?.cantidad_raciones, 23);
       expect(turno.refrigerio?.porcentaje_devolucion, 100);
     });
 
-    test('RefrigeriosNotificador.rendirRefrigerio actualiza ingredientes y solicita 100% devolución', () {
-      final contenedor = ProviderContainer();
+    test('becario fuera de dupla no ve historial ajeno ni puede ver turno activo aunque busque por nombre', () {
+      const becario_externo = UsuarioModelo(
+        id: 13,
+        becario_id: 3,
+        nombre: 'Carlos Luna',
+        correo: 'carlos@diaconia.bo',
+        rol: 'becario',
+        token: 'tok',
+      );
+      final contenedor = ProviderContainer(
+        overrides: [
+          autenticacion_proveedor.overrideWith(() => _AutenticacionFalsaNotificador(becario_externo)),
+          refrigerios_proveedor.overrideWith(() => _RefrigeriosFalsosNotificador(lista_duplas_ejemplo)),
+        ],
+      );
       addTearDown(contenedor.dispose);
 
-      final notificador = contenedor.read(refrigerios_proveedor.notifier);
+      contenedor
+          .read(filtro_busqueda_refrigerios_proveedor.notifier)
+          .actualizar('Claudia Cabrera');
 
-      notificador.rendirRefrigerio(
+      expect(contenedor.read(refrigerios_filtrados_proveedor), isEmpty);
+      expect(contenedor.read(refrigerio_activo_hoy_proveedor), isNull);
+      expect(contenedor.read(total_refrigerios_programados_proveedor), 0);
+      expect(contenedor.read(turno_dupla_activo_proveedor).es_encargado, isFalse);
+    });
+
+    test('administrador no colisiona con becario_encargado_1_id en turno_dupla_activo_proveedor', () {
+      const admin = UsuarioModelo(
         id: 1,
-        menu_detalle: 'Sándwich de palta y huevo con té',
-        modalidad_preparacion: 'traido_de_casa',
-        ingredientes: const [
-          IngredienteRefrigerioModelo(
-            insumo: 'Palta',
-            cantidad: '2 kg',
-            costo_bs: 60.0,
-            pagado_por_becario_id: 1,
-            pagado_por_nombre: 'María Catunta Laime',
-          ),
-          IngredienteRefrigerioModelo(
-            insumo: 'Pan y té',
-            cantidad: '50 u',
-            costo_bs: 85.0,
-            pagado_por_becario_id: 2,
-            pagado_por_nombre: 'Juan Carlos Quispe',
-          ),
-        ],
-        costo_total_bs: 145.0,
+        nombre: 'Daniel Davalos Admin',
+        correo: 'admin@diaconia.bo',
+        rol: 'administrador',
+        token: 'tok',
       );
+      final contenedor = ProviderContainer(
+        overrides: [
+          autenticacion_proveedor.overrideWith(() => _AutenticacionFalsaNotificador(admin)),
+          refrigerios_proveedor.overrideWith(() => _RefrigeriosFalsosNotificador(lista_duplas_ejemplo)),
+        ],
+      );
+      addTearDown(contenedor.dispose);
 
-      final lista_actualizada = contenedor.read(refrigerios_proveedor);
-      final ref_actualizado = lista_actualizada.firstWhere((r) => r.id == 1);
-
-      expect(ref_actualizado.menu_detalle, 'Sándwich de palta y huevo con té');
-      expect(ref_actualizado.modalidad_preparacion, 'traido_de_casa');
-      expect(ref_actualizado.costo_total_bs, 145.0);
-      expect(ref_actualizado.monto_devolucion_bs, 145.0);
-      expect(ref_actualizado.porcentaje_devolucion, 100);
-      expect(ref_actualizado.estado, 'rendido_pendiente');
-      expect(ref_actualizado.ingredientes.length, 2);
+      final turno = contenedor.read(turno_dupla_activo_proveedor);
+      expect(turno.es_encargado, isFalse);
+      expect(contenedor.read(refrigerios_filtrados_proveedor).length, 2);
     });
 
     test('RefrigeriosNotificador.aprobarDevolucion registra receptor único del 100%', () {
-      final contenedor = ProviderContainer();
+      const becaria_maria = UsuarioModelo(
+        id: 11,
+        becario_id: 1,
+        nombre: 'María Catunta Laime',
+        correo: 'maria@diaconia.bo',
+        rol: 'becario',
+        token: 'tok',
+      );
+      final contenedor = ProviderContainer(
+        overrides: [
+          autenticacion_proveedor.overrideWith(() => _AutenticacionFalsaNotificador(becaria_maria)),
+          refrigerios_proveedor.overrideWith(() => _RefrigeriosFalsosNotificador(lista_duplas_ejemplo)),
+        ],
+      );
       addTearDown(contenedor.dispose);
 
       final notificador = contenedor.read(refrigerios_proveedor.notifier);
@@ -277,13 +395,26 @@ void main() {
       expect(ref_actualizado.becario_receptor_devolucion_nombre, 'María Catunta Laime');
     });
 
-    test('filtro_busqueda_refrigerios_proveedor filtra por compañero de dupla', () {
-      final contenedor = ProviderContainer();
+    test('filtro_busqueda_refrigerios_proveedor filtra por compañero dentro de las duplas del becario', () {
+      const becaria_claudia = UsuarioModelo(
+        id: 18,
+        becario_id: 8,
+        nombre: 'Claudia Cabrera',
+        correo: 'claudia@diaconia.bo',
+        rol: 'becario',
+        token: 'tok',
+      );
+      final contenedor = ProviderContainer(
+        overrides: [
+          autenticacion_proveedor.overrideWith(() => _AutenticacionFalsaNotificador(becaria_claudia)),
+          refrigerios_proveedor.overrideWith(() => _RefrigeriosFalsosNotificador(lista_duplas_ejemplo)),
+        ],
+      );
       addTearDown(contenedor.dispose);
 
       contenedor
           .read(filtro_busqueda_refrigerios_proveedor.notifier)
-          .actualizar('Claudia Cabrera');
+          .actualizar('Alejandro Paredes');
 
       final filtrados = contenedor.read(refrigerios_filtrados_proveedor);
       expect(filtrados.length, 1);

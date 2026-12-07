@@ -2,6 +2,7 @@ import 'dart:convert';
 
 class UsuarioModelo {
   final int id;
+  final int? becario_id;
   final String nombre;
   final String correo;
   final String rol;
@@ -20,6 +21,7 @@ class UsuarioModelo {
 
   const UsuarioModelo({
     required this.id,
+    this.becario_id,
     required this.nombre,
     required this.correo,
     required this.rol,
@@ -51,6 +53,15 @@ class UsuarioModelo {
         json['id'] as int? ??
         carga_jwt?['sub'] as int? ??
         0;
+
+    final becario_mapa = mapa_usuario?['becario'] ?? json['becario'];
+    final dynamic becario_id_raw = mapa_usuario?['becario_id'] ??
+        json['becario_id'] ??
+        carga_jwt?['becario_id'] ??
+        (becario_mapa is Map ? becario_mapa['id'] : null);
+    final int? becario_id_valor = becario_id_raw is int
+        ? becario_id_raw
+        : int.tryParse(becario_id_raw?.toString() ?? '');
 
     final correo_valor = mapa_usuario?['correo'] as String? ??
         json['correo'] as String? ??
@@ -121,6 +132,7 @@ class UsuarioModelo {
 
     return UsuarioModelo(
       id: id_valor,
+      becario_id: becario_id_valor,
       nombre: nombre_valor,
       correo: correo_valor,
       rol: rol_valor,
@@ -154,6 +166,7 @@ class UsuarioModelo {
   Map<String, dynamic> aJson() {
     return {
       'id': id,
+      'becario_id': becario_id,
       'nombre': nombre,
       'correo': correo,
       'rol': rol,
@@ -174,6 +187,7 @@ class UsuarioModelo {
 
   UsuarioModelo copiarCon({
     int? id,
+    int? becario_id,
     String? nombre,
     String? correo,
     String? rol,
@@ -192,6 +206,7 @@ class UsuarioModelo {
   }) {
     return UsuarioModelo(
       id: id ?? this.id,
+      becario_id: becario_id ?? this.becario_id,
       nombre: nombre ?? this.nombre,
       correo: correo ?? this.correo,
       rol: rol ?? this.rol,
@@ -225,6 +240,7 @@ class UsuarioModelo {
       other is UsuarioModelo &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          becario_id == other.becario_id &&
           nombre == other.nombre &&
           correo == other.correo &&
           rol == other.rol &&
@@ -235,6 +251,7 @@ class UsuarioModelo {
   @override
   int get hashCode =>
       id.hashCode ^
+      becario_id.hashCode ^
       nombre.hashCode ^
       correo.hashCode ^
       rol.hashCode ^
