@@ -201,11 +201,52 @@ class _AuditoriaAsistenciaVistaState
     return coincide_estado && coincide_texto;
   }
 
+  String _formatearFechaIso(DateTime fecha) {
+    final anio = fecha.year.toString().padLeft(4, '0');
+    final mes = fecha.month.toString().padLeft(2, '0');
+    final dia = fecha.day.toString().padLeft(2, '0');
+    return '$anio-$mes-$dia';
+  }
+
+  Future<void> _seleccionarRangoFechas() async {
+    final notificador = ref.read(auditoria_asistencia_proveedor.notifier);
+    final inicio_actual = notificador.fecha_inicio != null
+        ? DateTime.tryParse(notificador.fecha_inicio!)
+        : null;
+    final fin_actual = notificador.fecha_fin != null
+        ? DateTime.tryParse(notificador.fecha_fin!)
+        : null;
+    final ahora = DateTime.now();
+
+    final rango = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: DateTime(ahora.year + 1, 12, 31),
+      initialDateRange: inicio_actual != null && fin_actual != null
+          ? DateTimeRange(start: inicio_actual, end: fin_actual)
+          : null,
+      helpText: 'Seleccionar rango de fechas',
+      cancelText: 'Cancelar',
+      confirmText: 'Aplicar',
+      saveText: 'Aplicar',
+    );
+    if (rango != null) {
+      await notificador.aplicarRangoFechas(
+        fecha_inicio: _formatearFechaIso(rango.start),
+        fecha_fin: _formatearFechaIso(rango.end),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final registros_async = ref.watch(auditoria_asistencia_proveedor);
+    final notificador_auditoria =
+        ref.read(auditoria_asistencia_proveedor.notifier);
     final usuario = ref.watch(autenticacion_proveedor).usuario;
     final es_mentor = widget.rol == RolAuditoria.supervisor;
+    final tiene_rango_fechas = notificador_auditoria.fecha_inicio != null ||
+        notificador_auditoria.fecha_fin != null;
 
     return Column(
       children: [
@@ -263,34 +304,94 @@ class _AuditoriaAsistenciaVistaState
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: _FILTROS.entries.map((e) {
-                final seleccionado = _filtro_estado == e.key;
-                return Padding(
+              children: [
+                Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(e.value),
-                    selected: seleccionado,
-                    onSelected: (_) => setState(() => _filtro_estado = e.key),
-                    selectedColor: BumandColores.AZUL_DIACONIA,
-                    backgroundColor: Colors.white,
-                    labelStyle: TextStyle(
-                      color: seleccionado
+                  child: ActionChip(
+                    avatar: Icon(
+                      Icons.date_range_rounded,
+                      size: 16,
+                      color: tiene_rango_fechas
                           ? Colors.white
-                          : const Color(0xFF475569),
+                          : BumandColores.AZUL_DIACONIA,
+                    ),
+                    label: Text(
+                      tiene_rango_fechas
+                          ? '${notificador_auditoria.fecha_inicio ?? "..."} a ${notificador_auditoria.fecha_fin ?? "..."}'
+                          : 'Todas las fechas',
+                    ),
+                    onPressed: _seleccionarRangoFechas,
+                    backgroundColor: tiene_rango_fechas
+                        ? BumandColores.AZUL_DIACONIA
+                        : Colors.white,
+                    labelStyle: TextStyle(
+                      color: tiene_rango_fechas
+                          ? Colors.white
+                          : BumandColores.AZUL_DIACONIA,
                       fontWeight: FontWeight.w600,
                       fontSize: 12,
                     ),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       side: BorderSide(
-                        color: seleccionado
-                            ? BumandColores.AZUL_DIACONIA
-                            : const Color(0xFFCBD5E1),
+                        color: BumandColores.AZUL_DIACONIA.withValues(alpha: 0.4),
                       ),
                     ),
                   ),
-                );
-              }).toList(),
+                ),
+                if (tiene_rango_fechas)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      avatar: const Icon(
+                        Icons.close_rounded,
+                        size: 15,
+                        color: Color(0xFF475569),
+                      ),
+                      label: const Text('Limpiar fechas'),
+                      onPressed: () =>
+                          notificador_auditoria.aplicarRangoFechas(),
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      labelStyle: const TextStyle(
+                        color: Color(0xFF475569),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                    ),
+                  ),
+                ..._FILTROS.entries.map((e) {
+                  final seleccionado = _filtro_estado == e.key;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(e.value),
+                      selected: seleccionado,
+                      onSelected: (_) => setState(() => _filtro_estado = e.key),
+                      selectedColor: BumandColores.AZUL_DIACONIA,
+                      backgroundColor: Colors.white,
+                      labelStyle: TextStyle(
+                        color: seleccionado
+                            ? Colors.white
+                            : const Color(0xFF475569),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: seleccionado
+                              ? BumandColores.AZUL_DIACONIA
+                              : const Color(0xFFCBD5E1),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
             ),
           ),
         ),
@@ -343,11 +444,79 @@ class _AuditoriaAsistenciaVistaState
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                        itemCount: filtrados.length,
-                        itemBuilder: (context, i) => FilaAuditoriaAsistencia(
-                          registro: filtrados[i],
-                          rol: widget.rol,
-                        ),
+                        itemCount: filtrados.length + 1,
+                        itemBuilder: (context, i) {
+                          if (i == filtrados.length) {
+                            final restantes = (notificador_auditoria
+                                        .total_registros -
+                                    registros.length)
+                                .clamp(0, 999999);
+                            if (notificador_auditoria.tiene_mas) {
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 6, bottom: 12),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.icon(
+                                    onPressed: notificador_auditoria.cargando_mas
+                                        ? null
+                                        : () => notificador_auditoria.cargarMas(),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          BumandColores.AZUL_DIACONIA,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 12,
+                                        horizontal: 16,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                    ),
+                                    icon: notificador_auditoria.cargando_mas
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.history_rounded,
+                                            size: 18,
+                                            color:
+                                                BumandColores.AMARILLO_RADIANTE,
+                                          ),
+                                    label: Text(
+                                      notificador_auditoria.cargando_mas
+                                          ? 'Cargando fechas anteriores...'
+                                          : 'Cargar fechas anteriores ($restantes restantes)',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: Text(
+                                  'Fin del historial · ${filtrados.length} registros mostrados',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          return FilaAuditoriaAsistencia(
+                            registro: filtrados[i],
+                            rol: widget.rol,
+                          );
+                        },
                       ),
               );
             },

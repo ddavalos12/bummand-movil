@@ -193,24 +193,98 @@ final asistenciaNotificadorProveedor = asistencia_notificador_proveedor;
 /// revisión de Supervisor y refresco tras justificar.
 class AuditoriaAsistenciaNotificador
     extends AsyncNotifier<List<RegistroAuditoriaAsistencia>> {
+  static const int _LIMITE_PAGINA = 50;
+
   AsistenciaRepositorio get _repo => ref.read(asistencia_repositorio_proveedor);
+
+  int _total_registros = 0;
+  bool _tiene_mas = false;
+  bool _cargando_mas = false;
+  String? _fecha_inicio;
+  String? _fecha_fin;
+
+  int get total_registros => _total_registros;
+  bool get tiene_mas => _tiene_mas;
+  bool get cargando_mas => _cargando_mas;
+  String? get fecha_inicio => _fecha_inicio;
+  String? get fecha_fin => _fecha_fin;
 
   @override
   Future<List<RegistroAuditoriaAsistencia>> build() async {
     final usuario = ref.watch(autenticacion_proveedor).usuario;
     final es_mentor = esRolMentor(usuario?.rol) && !esRolAdmin(usuario?.rol);
-    final resultado = await _repo.obtenerRegistrosAuditoria(
+    final resultado = await _repo.obtenerRegistrosAuditoriaPaginados(
+      pagina: 1,
+      limite: _LIMITE_PAGINA,
+      desplazamiento: 0,
+      fecha_inicio: _fecha_inicio,
+      fecha_fin: _fecha_fin,
       es_mentor: es_mentor,
       usuario_id: usuario?.id,
     );
     if (resultado.exito && resultado.datos != null) {
-      return resultado.datos!;
+      final datos = resultado.datos!;
+      _total_registros = datos.total;
+      _tiene_mas = datos.tiene_mas;
+      _cargando_mas = false;
+      return datos.registros;
     }
     throw Exception(resultado.error ?? 'No se pudieron cargar los registros de auditoría');
   }
 
   Future<void> recargar() async {
     state = await AsyncValue.guard(() => build());
+  }
+
+  Future<void> aplicarRangoFechas({
+    String? fecha_inicio,
+    String? fecha_fin,
+  }) async {
+    _fecha_inicio = fecha_inicio;
+    _fecha_fin = fecha_fin;
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() => build());
+  }
+
+  Future<void> cargarMas() async {
+    final actual = state.value;
+    if (actual == null || _cargando_mas || !_tiene_mas) return;
+
+    _cargando_mas = true;
+    state = AsyncData([...actual]);
+
+    try {
+      final usuario = ref.read(autenticacion_proveedor).usuario;
+      final es_mentor = esRolMentor(usuario?.rol) && !esRolAdmin(usuario?.rol);
+      final resultado = await _repo.obtenerRegistrosAuditoriaPaginados(
+        desplazamiento: actual.length,
+        limite: _LIMITE_PAGINA,
+        fecha_inicio: _fecha_inicio,
+        fecha_fin: _fecha_fin,
+        es_mentor: es_mentor,
+        usuario_id: usuario?.id,
+      );
+      if (resultado.exito && resultado.datos != null) {
+        final datos = resultado.datos!;
+        final ids_existentes = actual.map((r) => r.id).toSet();
+        final nuevos = datos.registros
+            .where((r) => !ids_existentes.contains(r.id))
+            .toList();
+        final combinados = [...actual, ...nuevos];
+        _total_registros = datos.total;
+        _tiene_mas = datos.tiene_mas &&
+            datos.registros.isNotEmpty &&
+            combinados.length < datos.total;
+        _cargando_mas = false;
+        state = AsyncData(combinados);
+        return;
+      }
+      _cargando_mas = false;
+      state = AsyncData([...actual]);
+    } catch (_) {
+      _cargando_mas = false;
+      state = AsyncData([...actual]);
+    }
   }
 
   /// Actualiza tras radicar una justificación para el registro indicado.

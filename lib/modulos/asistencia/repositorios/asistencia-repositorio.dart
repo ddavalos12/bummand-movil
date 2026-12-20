@@ -389,6 +389,124 @@ class AsistenciaRepositorio {
     }
   }
 
+  Future<Resultado<PaginaAuditoriaAsistencia>>
+      obtenerRegistrosAuditoriaPaginados({
+    int pagina = 1,
+    int limite = 50,
+    int? desplazamiento,
+    String? fecha_inicio,
+    String? fecha_fin,
+    String? busqueda,
+    String? estado,
+    bool es_mentor = false,
+    int? usuario_id,
+  }) async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final cabeceras = await _cabeceras();
+      final parametros = <String, String>{
+        'pagina': pagina.toString(),
+        'limite': limite.toString(),
+        if (desplazamiento != null) 'desplazamiento': desplazamiento.toString(),
+        if (fecha_inicio != null && fecha_inicio.trim().isNotEmpty)
+          'fecha_inicio': fecha_inicio.trim(),
+        if (fecha_fin != null && fecha_fin.trim().isNotEmpty)
+          'fecha_fin': fecha_fin.trim(),
+        if (busqueda != null && busqueda.trim().isNotEmpty)
+          'busqueda': busqueda.trim(),
+        if (estado != null && estado.trim().isNotEmpty && estado != 'todos')
+          'estado': estado.trim(),
+      };
+      final uri = Uri.parse(
+        '${ApiConstantes.RUTA_BASE}/api/asistencia/paginado',
+      ).replace(queryParameters: parametros);
+
+      final respuesta = await cliente_http
+          .get(uri, headers: cabeceras)
+          .timeout(const Duration(seconds: 10));
+
+      if (respuesta.statusCode == 404) {
+        final respaldo = await obtenerRegistrosAuditoria(
+          es_mentor: es_mentor,
+          usuario_id: usuario_id,
+        );
+        if (respaldo.exito && respaldo.datos != null) {
+          return Resultado.exitoso(
+            PaginaAuditoriaAsistencia(
+              registros: respaldo.datos!,
+              total: respaldo.datos!.length,
+              pagina: 1,
+              limite: limite,
+              tiene_mas: false,
+            ),
+          );
+        }
+        return Resultado.fallido(
+          respaldo.error ?? 'No se pudieron cargar los registros de auditoría',
+        );
+      }
+
+      if (respuesta.statusCode == 200) {
+        final decodificado = jsonDecode(respuesta.body);
+        final lista_cruda = decodificado is Map<String, dynamic> &&
+                decodificado['registros'] is List
+            ? decodificado['registros'] as List
+            : (decodificado is List ? decodificado : const []);
+
+        var lista = lista_cruda
+            .whereType<Map>()
+            .map(
+              (e) => RegistroAuditoriaAsistencia.desdeMapa(
+                Map<String, dynamic>.from(e),
+              ),
+            )
+            .toList();
+
+        if (es_mentor && usuario_id != null && lista.isNotEmpty) {
+          final ids_asignados =
+              await FiltroMentor.obtenerIdsBecariosAsignados(
+            cliente: cliente,
+            mentor_id: usuario_id,
+          );
+          lista = FiltroMentor.filtrarParaMentor<RegistroAuditoriaAsistencia>(
+            lista,
+            mentor_id: usuario_id,
+            obtenerSupervisorId: (r) => r.supervisor_id,
+            obtenerBecarioId: (r) => r.becario_id,
+            becarios_asignados_ids: ids_asignados,
+          );
+        }
+
+        final total = decodificado is Map<String, dynamic>
+            ? int.tryParse('${decodificado['total'] ?? ''}') ?? lista.length
+            : lista.length;
+        final tiene_mas = decodificado is Map<String, dynamic>
+            ? decodificado['tiene_mas'] == true
+            : false;
+
+        return Resultado.exitoso(
+          PaginaAuditoriaAsistencia(
+            registros: lista,
+            total: total,
+            pagina: pagina,
+            limite: limite,
+            tiene_mas: tiene_mas,
+          ),
+        );
+      }
+      return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(respuesta));
+    } catch (_) {
+      return Resultado.desdeErrorBumand(
+        ErrorBumand.conexionOffline(
+          ruta: '/api/asistencia/paginado',
+          metodo: 'GET',
+        ),
+      );
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
   /// Obtiene los registros de auditoría institucional (`GET /api/asistencia`).
   /// Si el usuario autenticado es Mentor (`es_mentor == true`), filtra
   /// estrictamente para devolver únicamente sus becarios designados.
@@ -669,6 +787,22 @@ class AsistenciaRepositorio {
       if (cliente == null) cliente_http.close();
     }
   }
+}
+
+class PaginaAuditoriaAsistencia {
+  final List<RegistroAuditoriaAsistencia> registros;
+  final int total;
+  final int pagina;
+  final int limite;
+  final bool tiene_mas;
+
+  const PaginaAuditoriaAsistencia({
+    required this.registros,
+    required this.total,
+    required this.pagina,
+    required this.limite,
+    required this.tiene_mas,
+  });
 }
 
 /// Movimiento diario de entrada y salida para el extracto mensual bancario de asistencia.
