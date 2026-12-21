@@ -1,5 +1,66 @@
 import 'dart:convert';
 
+class HorarioApoyoSesion {
+  final int? id;
+  final int dia_semana;
+  final String hora_inicio;
+  final String hora_fin;
+  final String? turno;
+  final bool activo;
+
+  const HorarioApoyoSesion({
+    this.id,
+    required this.dia_semana,
+    required this.hora_inicio,
+    required this.hora_fin,
+    this.turno,
+    this.activo = true,
+  });
+
+  factory HorarioApoyoSesion.desdeJson(Map<String, dynamic> json) {
+    final dia_crudo = json['dia_semana'] ?? json['diaSemana'];
+    final dia_valor = dia_crudo is int
+        ? dia_crudo
+        : int.tryParse(dia_crudo?.toString() ?? '') ?? -1;
+    final id_crudo = json['id'];
+    return HorarioApoyoSesion(
+      id: id_crudo is int ? id_crudo : int.tryParse(id_crudo?.toString() ?? ''),
+      dia_semana: dia_valor,
+      hora_inicio: (json['hora_inicio'] ?? json['horaInicio'] ?? '').toString().trim(),
+      hora_fin: (json['hora_fin'] ?? json['horaFin'] ?? '').toString().trim(),
+      turno: json['turno']?.toString(),
+      activo: json['activo'] == null ? true : json['activo'] == true,
+    );
+  }
+
+  Map<String, dynamic> aJson() {
+    return {
+      if (id != null) 'id': id,
+      'dia_semana': dia_semana,
+      'hora_inicio': hora_inicio,
+      'hora_fin': hora_fin,
+      if (turno != null) 'turno': turno,
+      'activo': activo,
+    };
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HorarioApoyoSesion &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          dia_semana == other.dia_semana &&
+          hora_inicio == other.hora_inicio &&
+          hora_fin == other.hora_fin &&
+          turno == other.turno &&
+          activo == other.activo;
+
+  @override
+  int get hashCode =>
+      Object.hash(id, dia_semana, hora_inicio, hora_fin, turno, activo);
+}
+
 class UsuarioModelo {
   final int id;
   final int? becario_id;
@@ -11,6 +72,8 @@ class UsuarioModelo {
   final List<String> correos_adicionales;
   final String modalidad_pasajes;
   final Map<String, dynamic>? configuracion_pasajes_actividades;
+  final Map<String, String>? horario_semanal;
+  final List<HorarioApoyoSesion> horarios_apoyo;
   final String? telefono;
   final String? direccion;
   final String? carrera;
@@ -30,6 +93,8 @@ class UsuarioModelo {
     this.correos_adicionales = const [],
     this.modalidad_pasajes = 'ida_y_vuelta',
     this.configuracion_pasajes_actividades,
+    this.horario_semanal,
+    this.horarios_apoyo = const [],
     this.telefono,
     this.direccion,
     this.carrera,
@@ -98,15 +163,45 @@ class UsuarioModelo {
 
     final modalidad_pasajes_valor = (mapa_usuario?['modalidad_pasajes'] ??
             json['modalidad_pasajes'] ??
+            (becario_mapa is Map ? becario_mapa['modalidad_pasajes'] : null) ??
             carga_jwt?['modalidad_pasajes'] ??
             'ida_y_vuelta')
         .toString();
 
-    final config_pasajes_raw = mapa_usuario?['configuracion_pasajes_actividades'] ??
-        json['configuracion_pasajes_actividades'];
-    final config_pasajes_valor = config_pasajes_raw is Map<String, dynamic>
-        ? config_pasajes_raw
+    final config_pasajes_cruda = mapa_usuario?['configuracion_pasajes_actividades'] ??
+        json['configuracion_pasajes_actividades'] ??
+        (becario_mapa is Map ? becario_mapa['configuracion_pasajes_actividades'] : null);
+    final config_pasajes_valor = config_pasajes_cruda is Map
+        ? Map<String, dynamic>.from(config_pasajes_cruda)
         : null;
+
+    final horario_semanal_crudo = mapa_usuario?['horario_semanal'] ??
+        json['horario_semanal'] ??
+        (becario_mapa is Map ? becario_mapa['horario_semanal'] : null);
+    Map<String, String>? horario_semanal_valor;
+    if (horario_semanal_crudo is Map) {
+      final mapa_limpio = <String, String>{};
+      horario_semanal_crudo.forEach((clave, valor) {
+        final texto = valor?.toString().trim() ?? '';
+        if (texto.isNotEmpty) {
+          mapa_limpio[clave.toString().trim()] = texto;
+        }
+      });
+      if (mapa_limpio.isNotEmpty) {
+        horario_semanal_valor = mapa_limpio;
+      }
+    }
+
+    final horarios_apoyo_crudos = mapa_usuario?['horarios_apoyo'] ??
+        json['horarios_apoyo'] ??
+        (becario_mapa is Map ? becario_mapa['horarios_apoyo'] : null);
+    final List<HorarioApoyoSesion> horarios_apoyo_valor = horarios_apoyo_crudos is List
+        ? horarios_apoyo_crudos
+            .whereType<Map>()
+            .map((e) => HorarioApoyoSesion.desdeJson(Map<String, dynamic>.from(e)))
+            .where((h) => h.dia_semana >= 0 && h.dia_semana <= 6 && h.hora_inicio.isNotEmpty)
+            .toList()
+        : const [];
 
     final telefono_valor = mapa_usuario?['telefono'] as String? ??
         mapa_usuario?['celular'] as String? ??
@@ -141,6 +236,8 @@ class UsuarioModelo {
       correos_adicionales: correos_adicionales_valor,
       modalidad_pasajes: modalidad_pasajes_valor,
       configuracion_pasajes_actividades: config_pasajes_valor,
+      horario_semanal: horario_semanal_valor,
+      horarios_apoyo: horarios_apoyo_valor,
       telefono: telefono_valor,
       direccion: direccion_valor,
       carrera: carrera_valor,
@@ -175,6 +272,8 @@ class UsuarioModelo {
       'correos_adicionales': correos_adicionales,
       'modalidad_pasajes': modalidad_pasajes,
       'configuracion_pasajes_actividades': configuracion_pasajes_actividades,
+      'horario_semanal': horario_semanal,
+      'horarios_apoyo': horarios_apoyo.map((h) => h.aJson()).toList(),
       'telefono': telefono,
       'direccion': direccion,
       'carrera': carrera,
@@ -196,6 +295,8 @@ class UsuarioModelo {
     List<String>? correos_adicionales,
     String? modalidad_pasajes,
     Map<String, dynamic>? configuracion_pasajes_actividades,
+    Map<String, String>? horario_semanal,
+    List<HorarioApoyoSesion>? horarios_apoyo,
     String? telefono,
     String? direccion,
     String? carrera,
@@ -215,6 +316,8 @@ class UsuarioModelo {
       correos_adicionales: correos_adicionales ?? this.correos_adicionales,
       modalidad_pasajes: modalidad_pasajes ?? this.modalidad_pasajes,
       configuracion_pasajes_actividades: configuracion_pasajes_actividades ?? this.configuracion_pasajes_actividades,
+      horario_semanal: horario_semanal ?? this.horario_semanal,
+      horarios_apoyo: horarios_apoyo ?? this.horarios_apoyo,
       telefono: telefono ?? this.telefono,
       direccion: direccion ?? this.direccion,
       carrera: carrera ?? this.carrera,

@@ -12,6 +12,8 @@ android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 android/.gradle/
 android/local.properties
 android/key.properties
+*.jks
+*.keystore
 android/app/build/
 
 # Archivos auto-generados de iOS

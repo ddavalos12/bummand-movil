@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../../nucleo/servicios/cola-offline-servicio.dart';
 import '../../../nucleo/utilidades/filtro-mentor.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
+import '../../notificaciones/proveedores/recordatorios-proveedor.dart';
 import '../modelos/orden-confirmacion-modelo.dart';
 import '../modelos/registro-auditoria-asistencia-modelo.dart';
 import '../repositorios/asistencia-repositorio.dart';
@@ -97,6 +98,11 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
         ref.invalidate(extractos_mensuales_proveedor);
         ref.invalidate(extracto_mensual_proveedor);
         ref.invalidate(cola_offline_conteo_proveedor);
+        unawaited(
+          ref
+              .read(sincronizador_recordatorios_proveedor.notifier)
+              .sincronizar(),
+        );
         state = const AsyncData(null);
         return null;
       }
@@ -137,6 +143,11 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
         ref.invalidate(extractos_mensuales_proveedor);
         ref.invalidate(extracto_mensual_proveedor);
         ref.invalidate(cola_offline_conteo_proveedor);
+        unawaited(
+          ref
+              .read(sincronizador_recordatorios_proveedor.notifier)
+              .sincronizar(),
+        );
         state = const AsyncData(null);
         return null;
       }

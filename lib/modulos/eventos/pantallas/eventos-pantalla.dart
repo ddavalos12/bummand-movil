@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -9,6 +10,7 @@ import '../../../widgets-comunes/cargando-skeleton.dart';
 import '../../../widgets-comunes/estado-vacio-widget.dart';
 import '../../animaciones/animaciones.dart';
 import '../../justificaciones/pantallas/solicitar-justificacion-dialogo.dart';
+import '../../notificaciones/proveedores/recordatorios-proveedor.dart';
 import '../modelos/evento.dart';
 import '../servicios/eventos-servicio.dart';
 
@@ -123,6 +125,9 @@ class _EventosPantallaState extends ConsumerState<EventosPantalla>
       setState(() => _mostrar_celebracion = true);
       _mostrarMensaje("¡Asistencia confirmada exitosamente!");
       ref.invalidate(eventos_lista_proveedor);
+      unawaited(
+        ref.read(sincronizador_recordatorios_proveedor.notifier).sincronizar(),
+      );
     } else if (resultado.error_bumand?.fueEncolado == true) {
       _mostrarMensaje(
         "Sin conexión: marcación guardada en cola offline para sincronizar luego.",

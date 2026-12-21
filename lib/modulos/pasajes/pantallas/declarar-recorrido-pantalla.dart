@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../notificaciones/proveedores/recordatorios-proveedor.dart';
 import '../modelos/recorrido-modelo.dart';
 import '../proveedores/pasajes-proveedor.dart';
 import '../utilidades/formato-pasajes.dart';
@@ -1249,6 +1251,9 @@ class _DeclararRecorridoPantallaState
     await prefs.setString(_CLAVE_DESTINO, destino);
 
     ref.invalidate(solicitudes_pasajes_proveedor);
+    unawaited(
+      ref.read(sincronizador_recordatorios_proveedor.notifier).sincronizar(),
+    );
 
     if (!mounted) return;
     if (widget.es_pestana) {

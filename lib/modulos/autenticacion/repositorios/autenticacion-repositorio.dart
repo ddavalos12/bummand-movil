@@ -35,6 +35,12 @@ class AutenticacionRepositorio {
   static const String _CLAVE_USUARIO_CI = 'usuario_ci';
   static const String _CLAVE_USUARIO_UNIVERSIDAD = 'usuario_universidad';
   static const String _CLAVE_USUARIO_ESTADO = 'usuario_estado';
+  static const String _CLAVE_USUARIO_HORARIO_SEMANAL = 'usuario_horario_semanal';
+  static const String _CLAVE_USUARIO_HORARIOS_APOYO = 'usuario_horarios_apoyo';
+  static const String _CLAVE_USUARIO_MODALIDAD_PASAJES =
+      'usuario_modalidad_pasajes';
+  static const String _CLAVE_USUARIO_CONFIG_PASAJES =
+      'usuario_config_pasajes_actividades';
 
   static const List<String> _ROLES_PERMITIDOS_MOVIL = [
     'becario',
@@ -230,6 +236,76 @@ class AutenticacionRepositorio {
       await preferencias.remove(_CLAVE_USUARIO_UNIVERSIDAD);
     }
     await preferencias.setString(_CLAVE_USUARIO_ESTADO, usuario.estado);
+    await preferencias.setString(
+      _CLAVE_USUARIO_MODALIDAD_PASAJES,
+      usuario.modalidad_pasajes,
+    );
+    if (usuario.horario_semanal != null && usuario.horario_semanal!.isNotEmpty) {
+      await preferencias.setString(
+        _CLAVE_USUARIO_HORARIO_SEMANAL,
+        jsonEncode(usuario.horario_semanal),
+      );
+    } else {
+      await preferencias.remove(_CLAVE_USUARIO_HORARIO_SEMANAL);
+    }
+    if (usuario.horarios_apoyo.isNotEmpty) {
+      await preferencias.setString(
+        _CLAVE_USUARIO_HORARIOS_APOYO,
+        jsonEncode(usuario.horarios_apoyo.map((h) => h.aJson()).toList()),
+      );
+    } else {
+      await preferencias.remove(_CLAVE_USUARIO_HORARIOS_APOYO);
+    }
+    if (usuario.configuracion_pasajes_actividades != null &&
+        usuario.configuracion_pasajes_actividades!.isNotEmpty) {
+      await preferencias.setString(
+        _CLAVE_USUARIO_CONFIG_PASAJES,
+        jsonEncode(usuario.configuracion_pasajes_actividades),
+      );
+    } else {
+      await preferencias.remove(_CLAVE_USUARIO_CONFIG_PASAJES);
+    }
+  }
+
+  Future<void> actualizarHorarioSesion({
+    Map<String, String>? horario_semanal,
+    List<HorarioApoyoSesion>? horarios_apoyo,
+    String? modalidad_pasajes,
+    Map<String, dynamic>? configuracion_pasajes_actividades,
+  }) async {
+    final preferencias = await SharedPreferences.getInstance();
+    if (horario_semanal != null) {
+      if (horario_semanal.isNotEmpty) {
+        await preferencias.setString(
+          _CLAVE_USUARIO_HORARIO_SEMANAL,
+          jsonEncode(horario_semanal),
+        );
+      } else {
+        await preferencias.remove(_CLAVE_USUARIO_HORARIO_SEMANAL);
+      }
+    }
+    if (horarios_apoyo != null) {
+      if (horarios_apoyo.isNotEmpty) {
+        await preferencias.setString(
+          _CLAVE_USUARIO_HORARIOS_APOYO,
+          jsonEncode(horarios_apoyo.map((h) => h.aJson()).toList()),
+        );
+      } else {
+        await preferencias.remove(_CLAVE_USUARIO_HORARIOS_APOYO);
+      }
+    }
+    if (modalidad_pasajes != null && modalidad_pasajes.trim().isNotEmpty) {
+      await preferencias.setString(
+        _CLAVE_USUARIO_MODALIDAD_PASAJES,
+        modalidad_pasajes.trim(),
+      );
+    }
+    if (configuracion_pasajes_actividades != null) {
+      await preferencias.setString(
+        _CLAVE_USUARIO_CONFIG_PASAJES,
+        jsonEncode(configuracion_pasajes_actividades),
+      );
+    }
   }
 
   Future<void> cerrarSesion() async {
@@ -249,6 +325,10 @@ class AutenticacionRepositorio {
     await preferencias.remove(_CLAVE_USUARIO_CI);
     await preferencias.remove(_CLAVE_USUARIO_UNIVERSIDAD);
     await preferencias.remove(_CLAVE_USUARIO_ESTADO);
+    await preferencias.remove(_CLAVE_USUARIO_HORARIO_SEMANAL);
+    await preferencias.remove(_CLAVE_USUARIO_HORARIOS_APOYO);
+    await preferencias.remove(_CLAVE_USUARIO_MODALIDAD_PASAJES);
+    await preferencias.remove(_CLAVE_USUARIO_CONFIG_PASAJES);
   }
 
   Future<EstadoBiometria> obtenerEstadoBiometria() {
@@ -331,6 +411,54 @@ class AutenticacionRepositorio {
     final ci = preferencias.getString(_CLAVE_USUARIO_CI);
     final universidad = preferencias.getString(_CLAVE_USUARIO_UNIVERSIDAD);
     final estado = preferencias.getString(_CLAVE_USUARIO_ESTADO) ?? 'activo';
+    final modalidad_pasajes =
+        preferencias.getString(_CLAVE_USUARIO_MODALIDAD_PASAJES) ??
+            'ida_y_vuelta';
+
+    Map<String, String>? horario_semanal;
+    final horario_crudo = preferencias.getString(_CLAVE_USUARIO_HORARIO_SEMANAL);
+    if (horario_crudo != null && horario_crudo.isNotEmpty) {
+      try {
+        final decodificado = jsonDecode(horario_crudo);
+        if (decodificado is Map) {
+          horario_semanal = decodificado.map(
+            (k, v) => MapEntry(k.toString(), v.toString()),
+          );
+        }
+      } catch (_) {}
+    }
+
+    List<HorarioApoyoSesion> horarios_apoyo = const [];
+    final horarios_apoyo_crudos =
+        preferencias.getString(_CLAVE_USUARIO_HORARIOS_APOYO);
+    if (horarios_apoyo_crudos != null && horarios_apoyo_crudos.isNotEmpty) {
+      try {
+        final lista = jsonDecode(horarios_apoyo_crudos);
+        if (lista is List) {
+          horarios_apoyo = lista
+              .whereType<Map>()
+              .map(
+                (e) => HorarioApoyoSesion.desdeJson(
+                  Map<String, dynamic>.from(e),
+                ),
+              )
+              .toList();
+        }
+      } catch (_) {}
+    }
+
+    Map<String, dynamic>? configuracion_pasajes_actividades;
+    final config_pasajes_cruda =
+        preferencias.getString(_CLAVE_USUARIO_CONFIG_PASAJES);
+    if (config_pasajes_cruda != null && config_pasajes_cruda.isNotEmpty) {
+      try {
+        final decodificado = jsonDecode(config_pasajes_cruda);
+        if (decodificado is Map) {
+          configuracion_pasajes_actividades =
+              Map<String, dynamic>.from(decodificado);
+        }
+      } catch (_) {}
+    }
 
     return UsuarioModelo(
       id: id,
@@ -341,6 +469,10 @@ class AutenticacionRepositorio {
       token: token,
       correo_alternativo: correo_alternativo,
       correos_adicionales: correos_adicionales,
+      modalidad_pasajes: modalidad_pasajes,
+      configuracion_pasajes_actividades: configuracion_pasajes_actividades,
+      horario_semanal: horario_semanal,
+      horarios_apoyo: horarios_apoyo,
       telefono: telefono,
       direccion: direccion,
       carrera: carrera,

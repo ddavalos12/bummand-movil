@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../nucleo/utilidades/resultado.dart';
+import '../../notificaciones/proveedores/recordatorios-proveedor.dart';
 import '../modelos/usuario-modelo.dart';
 import '../repositorios/autenticacion-repositorio.dart';
 import '../servicios/biometria-servicio.dart';
@@ -51,6 +54,7 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
 
     if (resultado.exito && resultado.datos != null) {
       state = state.copiarCon(cargando: false, usuario: resultado.datos);
+      _programarSincronizacionRecordatorios(solicitar_permisos: true);
       return true;
     } else {
       state = state.copiarCon(cargando: false, error: resultado.error);
@@ -69,6 +73,7 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
 
     if (resultado.exito && resultado.datos != null) {
       state = state.copiarCon(cargando: false, usuario: resultado.datos);
+      _programarSincronizacionRecordatorios(solicitar_permisos: true);
       return true;
     }
 
@@ -89,6 +94,7 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
     final res = await _repositorio.obtenerMiPerfilCompleto();
     if (res.exito && res.datos != null) {
       state = state.copiarCon(usuario: res.datos);
+      _programarSincronizacionRecordatorios();
     }
     return res;
   }
@@ -100,6 +106,7 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
 
     if (resultado.exito && resultado.datos != null) {
       state = state.copiarCon(cargando: false, usuario: resultado.datos);
+      _programarSincronizacionRecordatorios(solicitar_permisos: true);
       return true;
     } else {
       state = state.copiarCon(cargando: false, error: resultado.error);
@@ -115,6 +122,7 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
     final usuario_guardado = await _repositorio.obtenerSesionActual();
     if (usuario_guardado != null) {
       state = state.copiarCon(usuario: usuario_guardado);
+      _programarSincronizacionRecordatorios(solicitar_permisos: true);
     }
   }
 
@@ -227,12 +235,27 @@ class AutenticacionNotificador extends Notifier<AutenticacionEstado> {
     );
   }
 
+  void _programarSincronizacionRecordatorios({bool solicitar_permisos = false}) {
+    try {
+      unawaited(
+        ref
+            .read(sincronizador_recordatorios_proveedor.notifier)
+            .sincronizar(solicitar_permisos: solicitar_permisos),
+      );
+    } catch (_) {}
+  }
+
   void limpiarError() {
     state = state.copiarCon(limpiar_error: true);
   }
 
   Future<void> cerrarSesion() async {
     await _repositorio.cerrarSesion();
+    try {
+      await ref
+          .read(sincronizador_recordatorios_proveedor.notifier)
+          .cancelarAlCerrarSesion();
+    } catch (_) {}
     state = const AutenticacionEstado();
   }
 }
