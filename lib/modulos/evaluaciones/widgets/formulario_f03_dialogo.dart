@@ -12,6 +12,7 @@ import '../../../nucleo/tema/colores.dart';
 import '../../../nucleo/utilidades/descargador_archivo.dart';
 import '../proveedores/evaluaciones-proveedor.dart';
 import '../repositorios/evaluaciones-repositorio.dart';
+import 'avisos-modal-evaluacion.dart';
 import 'botones-accion-evaluacion.dart';
 
 class FormularioF03Dialogo extends ConsumerStatefulWidget {
@@ -75,6 +76,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   String _cumplimiento = "Muy bien";
   bool _declara_veridico = false;
   String? _mensaje_error;
+  String? _mensaje_exito;
   bool _enviando = false;
   bool _exportando_pdf = false;
   bool _subiendo_firmado = false;
@@ -271,23 +273,28 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   Future<void> _enviarRecepcion() async {
     if (_pastor_nombre_ctrl.text.trim().isEmpty ||
         _pastor_correo_ctrl.text.trim().isEmpty) {
+      const msg = "Completa el nombre y correo del pastor antes de enviar.";
       setState(() {
-        _mensaje_error =
-            "Completa el nombre y correo del pastor antes de enviar.";
+        _mensaje_error = msg;
+        _mensaje_exito = null;
       });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
       return;
     }
 
     if (!_declara_veridico) {
+      const msg = "Debes marcar la casilla de declaración jurada de veracidad.";
       setState(() {
-        _mensaje_error =
-            "Debes marcar la casilla de declaración jurada de veracidad.";
+        _mensaje_error = msg;
+        _mensaje_exito = null;
       });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
       return;
     }
 
     setState(() {
       _mensaje_error = null;
+      _mensaje_exito = null;
       _enviando = true;
     });
 
@@ -301,13 +308,12 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         preferencias.getInt('usuario_id');
     if (id_becario_nullable == null || id_becario_nullable <= 0) {
       if (mounted) {
-        setState(() => _enviando = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Sesión no válida para enviar el formulario."),
-            backgroundColor: Color(0xFFDC2626),
-          ),
-        );
+        const msg = "Sesión no válida para enviar el formulario.";
+        setState(() {
+          _enviando = false;
+          _mensaje_error = msg;
+        });
+        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
       }
       return;
     }
@@ -369,14 +375,13 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         setState(() {
           _enviando = false;
           _mensaje_error = "Error del servidor: $mensaje_servidor";
+          _mensaje_exito = null;
         });
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Error (${respuesta.statusCode}): $mensaje_servidor"),
-            backgroundColor: Colors.redAccent,
-            duration: const Duration(seconds: 4),
-          ),
+        mostrarAvisoSobreModal(
+          context,
+          mensaje: "Error (${respuesta.statusCode}): $mensaje_servidor",
+          es_error: true,
         );
         return;
       }
@@ -385,13 +390,12 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       setState(() {
         _enviando = false;
         _mensaje_error = "Error de red al conectar con el servidor.";
+        _mensaje_exito = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Error de conexión: No se pudo enviar el Formulario F-03."),
-          backgroundColor: Colors.redAccent,
-          duration: Duration(seconds: 4),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "Error de conexión: No se pudo enviar el Formulario F-03.",
+        es_error: true,
       );
       return;
     }
@@ -404,12 +408,11 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     ref.invalidate(evaluacion_consolidada_proveedor);
     Navigator.of(context).pop();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text("✓ Formulario F-03 del Pastor recibido exitosamente por el sistema."),
-        backgroundColor: BumandColores.azulMarinoProfundo,
-        duration: Duration(seconds: 3),
-      ),
+    mostrarAvisoSobreModal(
+      context,
+      mensaje:
+          "✓ Formulario F-03 del Pastor recibido exitosamente por el sistema.",
+      duracion: const Duration(seconds: 3),
     );
   }
 
@@ -473,24 +476,25 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
   Future<void> _exportarPdf() async {
     if (_pastor_nombre_ctrl.text.trim().isEmpty) {
+      const msg = "Completa el nombre del pastor antes de exportar el PDF.";
       setState(() {
-        _mensaje_error =
-            "Completa el nombre del pastor antes de exportar el PDF.";
+        _mensaje_error = msg;
+        _mensaje_exito = null;
       });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
       return;
     }
 
     setState(() {
       _mensaje_error = null;
+      _mensaje_exito = null;
       _exportando_pdf = true;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text("Generando copia oficial del Formulario F-03 en PDF..."),
-        backgroundColor: BumandColores.TURQUESA_DIACONIA,
-        duration: Duration(seconds: 2),
-      ),
+    mostrarAvisoSobreModal(
+      context,
+      mensaje: "Generando copia oficial del Formulario F-03 en PDF...",
+      duracion: const Duration(seconds: 2),
     );
 
     try {
@@ -543,40 +547,42 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       setState(() => _exportando_pdf = false);
 
       if (ruta_guardada == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("No se pudo guardar el archivo PDF en el dispositivo."),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        const msg = "No se pudo guardar el archivo PDF en el dispositivo.";
+        setState(() {
+          _mensaje_error = msg;
+          _mensaje_exito = null;
+        });
+        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
         return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "PDF guardado ($nombre_archivo). Imprímelo para firma y sello de tu iglesia y luego súbelo en la Sección IV.",
-          ),
-          backgroundColor: BumandColores.azulMarinoProfundo,
-          duration: const Duration(seconds: 5),
-        ),
+      final msg_pdf =
+          "PDF guardado ($nombre_archivo). Imprímelo para firma y sello de tu iglesia y luego súbelo en la Sección IV.";
+      setState(() {
+        _mensaje_error = null;
+        _mensaje_exito = msg_pdf;
+      });
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "✓ $msg_pdf",
+        duracion: const Duration(seconds: 5),
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _exportando_pdf = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error al generar PDF: $e"),
-          backgroundColor: Colors.redAccent,
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      final msg = "Error al generar PDF: $e";
+      setState(() {
+        _exportando_pdf = false;
+        _mensaje_error = msg;
+        _mensaje_exito = null;
+      });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
     }
   }
 
   Future<void> _subirDocumentoFirmado() async {
     setState(() {
       _mensaje_error = null;
+      _mensaje_exito = null;
       _subiendo_firmado = true;
     });
 
@@ -611,19 +617,13 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       if (!mounted) return;
 
       if (!resultado.exito) {
+        final msg = resultado.error ?? "No se pudo subir el formulario firmado.";
         setState(() {
           _subiendo_firmado = false;
-          _mensaje_error =
-              resultado.error ?? "No se pudo subir el formulario firmado.";
+          _mensaje_error = msg;
+          _mensaje_exito = null;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              resultado.error ?? "No se pudo subir el formulario firmado.",
-            ),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
         return;
       }
 
@@ -635,33 +635,30 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
               'nombre': archivo_elegido.name,
             };
 
+      final msg_subida =
+          "Formulario F-03 firmado y sellado (${archivo_elegido.name}) subido correctamente.";
       setState(() {
         _subiendo_firmado = false;
         _documento_firmado = doc_meta;
+        _mensaje_error = null;
+        _mensaje_exito = msg_subida;
       });
       ref.invalidate(evaluacion_consolidada_proveedor);
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "✓ Formulario F-03 firmado y sellado (${archivo_elegido.name}) subido correctamente.",
-          ),
-          backgroundColor: BumandColores.azulMarinoProfundo,
-          duration: const Duration(seconds: 4),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "✓ $msg_subida",
+        duracion: const Duration(seconds: 4),
       );
     } catch (e) {
       if (!mounted) return;
+      final msg = "Error al subir el documento firmado: $e";
       setState(() {
         _subiendo_firmado = false;
-        _mensaje_error = "Error al subir el documento firmado: $e";
+        _mensaje_error = msg;
+        _mensaje_exito = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error al subir archivo firmado: $e"),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
     }
   }
 
@@ -764,6 +761,24 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
             ),
           ),
           const Divider(height: 1),
+          if (_mensaje_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: BannerAvisoModal(
+                mensaje: _mensaje_error!,
+                es_error: true,
+                al_cerrar: () => setState(() => _mensaje_error = null),
+              ),
+            ),
+          if (_mensaje_exito != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: BannerAvisoModal(
+                mensaje: _mensaje_exito!,
+                es_error: false,
+                al_cerrar: () => setState(() => _mensaje_exito = null),
+              ),
+            ),
           Expanded(
             child: Form(
               key: _clave_form,
@@ -905,20 +920,18 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
                   if (_mensaje_error != null) ...[
                     const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF2F2),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFFECACA)),
-                      ),
-                      child: Text(
-                        _mensaje_error!,
-                        style: const TextStyle(
-                          color: Color(0xFFDC2626),
-                          fontSize: 12,
-                        ),
-                      ),
+                    BannerAvisoModal(
+                      mensaje: _mensaje_error!,
+                      es_error: true,
+                      al_cerrar: () => setState(() => _mensaje_error = null),
+                    ),
+                  ],
+                  if (_mensaje_exito != null) ...[
+                    const SizedBox(height: 8),
+                    BannerAvisoModal(
+                      mensaje: _mensaje_exito!,
+                      es_error: false,
+                      al_cerrar: () => setState(() => _mensaje_exito = null),
                     ),
                   ],
 
@@ -1001,21 +1014,20 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                                     onPressed: () async {
                                       final url_raw =
                                           _documento_firmado!['url'].toString();
-                                      final url_completa = url_raw.startsWith('http')
-                                          ? url_raw
-                                          : '${ApiConstantes.RUTA_BASE}$url_raw';
+                                      final url_completa =
+                                          (url_raw.startsWith('http://') ||
+                                                  url_raw.startsWith('https://'))
+                                              ? url_raw
+                                              : '${ApiConstantes.RUTA_BASE}$url_raw';
                                       await Clipboard.setData(
                                         ClipboardData(text: url_completa),
                                       );
                                       if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
+                                      mostrarAvisoSobreModal(
+                                        context,
+                                        mensaje:
                                             "Enlace del documento firmado copiado.",
-                                          ),
-                                          backgroundColor:
-                                              BumandColores.azulMarinoProfundo,
-                                        ),
+                                        duracion: const Duration(seconds: 3),
                                       );
                                     },
                                   ),

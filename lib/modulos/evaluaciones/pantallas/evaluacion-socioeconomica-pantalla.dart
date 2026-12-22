@@ -226,7 +226,7 @@ class _EvaluacionSocioeconomicaPantallaState
     }
 
     final periodo_id_activo =
-        ref.read(evaluacion_consolidada_proveedor).asData?.value.datos?.periodo_id ?? 1;
+        ref.read(evaluacion_consolidada_proveedor).asData?.value.datos?.periodo_id ?? 0;
 
     final respuestas_dto = <String, dynamic>{
       for (final entry in _respuestas.entries)
@@ -235,7 +235,7 @@ class _EvaluacionSocioeconomicaPantallaState
 
     final resultado = await _repositorio.enviarEvaluacionSocioeconomica(
       becario_id: becario_id,
-      periodo_id: periodo_id_activo > 0 ? periodo_id_activo : 1,
+      periodo_id: periodo_id_activo > 0 ? periodo_id_activo : 0,
       respuestas: respuestas_dto,
       observaciones: _observaciones_ctrl.text.trim(),
     );

@@ -5,8 +5,11 @@ class DetalleModuloEvaluacion {
   final double peso_porcentaje;
   final double puntaje; // 0 - 100
   final double contribucion_ponderada;
-  final String estado; // "pendiente", "completada", "observada"
+  final String estado; // "pendiente", "en_revision_administracion", "completado", "observado"
   final String? observaciones;
+  final String? archivo_record_academico;
+  final String? archivo_historial_academico;
+  final Map<String, dynamic>? documentos;
 
   const DetalleModuloEvaluacion({
     required this.modulo_id,
@@ -17,9 +20,13 @@ class DetalleModuloEvaluacion {
     required this.contribucion_ponderada,
     required this.estado,
     this.observaciones,
+    this.archivo_record_academico,
+    this.archivo_historial_academico,
+    this.documentos,
   });
 
   factory DetalleModuloEvaluacion.desdeJson(Map<String, dynamic> json) {
+    final docs_raw = json["documentos"];
     return DetalleModuloEvaluacion(
       modulo_id: json["modulo_id"] is int
           ? json["modulo_id"]
@@ -35,6 +42,12 @@ class DetalleModuloEvaluacion {
           0.0,
       estado: json["estado"]?.toString() ?? "pendiente",
       observaciones: json["observaciones"]?.toString(),
+      archivo_record_academico: json["archivo_record_academico"]?.toString(),
+      archivo_historial_academico:
+          json["archivo_historial_academico"]?.toString(),
+      documentos: docs_raw is Map
+          ? Map<String, dynamic>.from(docs_raw)
+          : null,
     );
   }
 
@@ -47,6 +60,11 @@ class DetalleModuloEvaluacion {
     "contribucion_ponderada": contribucion_ponderada,
     "estado": estado,
     "observaciones": observaciones,
+    if (archivo_record_academico != null)
+      "archivo_record_academico": archivo_record_academico,
+    if (archivo_historial_academico != null)
+      "archivo_historial_academico": archivo_historial_academico,
+    if (documentos != null) "documentos": documentos,
   };
 }
 
@@ -72,10 +90,23 @@ class EvaluacionConsolidadaModelo {
   });
 
   factory EvaluacionConsolidadaModelo.desdeJson(Map<String, dynamic> json) {
-    final modulos_json = (json["desglose_modulos"] as List?) ?? [];
+    final modulos_json =
+        (json["desglose_modulos"] as List?) ??
+        (json["detalles"] as List?) ??
+        [];
     final modulos = modulos_json
-        .map((m) => DetalleModuloEvaluacion.desdeJson(m as Map<String, dynamic>))
+        .whereType<Map>()
+        .map(
+          (m) => DetalleModuloEvaluacion.desdeJson(
+            Map<String, dynamic>.from(m),
+          ),
+        )
         .toList();
+
+    final total_porcentual_raw =
+        json["total_porcentual"] ?? json["calificacion_total_100"];
+    final total_vigesimal_raw =
+        json["total_vigesimal"] ?? json["calificacion_vigesimal"];
 
     return EvaluacionConsolidadaModelo(
       becario_id: json["becario_id"] is int
@@ -85,14 +116,22 @@ class EvaluacionConsolidadaModelo {
           ? json["periodo_id"]
           : int.tryParse(json["periodo_id"]?.toString() ?? "0") ?? 0,
       periodo_nombre:
-          json["periodo_nombre"]?.toString() ?? "Periodo Activo",
+          (json["periodo_nombre"]?.toString().trim().isNotEmpty == true)
+              ? json["periodo_nombre"].toString().trim()
+              : "Periodo Activo",
       total_porcentual:
-          double.tryParse(json["total_porcentual"]?.toString() ?? "0") ?? 0.0,
+          double.tryParse(total_porcentual_raw?.toString() ?? "0") ?? 0.0,
       total_vigesimal:
-          double.tryParse(json["total_vigesimal"]?.toString() ?? "0") ?? 0.0,
+          double.tryParse(total_vigesimal_raw?.toString() ?? "0") ?? 0.0,
       modulos_evaluados: json["modulos_evaluados"] is int
           ? json["modulos_evaluados"]
-          : modulos.where((m) => m.estado == "completada").length,
+          : modulos.where((m) {
+              final e = m.estado.toLowerCase();
+              return e == "completada" ||
+                  e == "completado" ||
+                  e == "aprobado" ||
+                  e == "aprobada";
+            }).length,
       total_modulos: json["total_modulos"] is int
           ? json["total_modulos"]
           : (modulos.isNotEmpty ? modulos.length : 5),

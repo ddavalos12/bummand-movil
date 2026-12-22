@@ -106,5 +106,90 @@ void main() {
       expect(find.textContaining('pts'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
     });
+
+    testWidgets('Muestra badges reales (Aprobado, En revisión, Observado, Pendiente) desde JSON detalles', (
+      WidgetTester probador,
+    ) async {
+      probador.view.physicalSize = const Size(1080, 2400);
+      probador.view.devicePixelRatio = 1.0;
+      addTearDown(probador.view.resetPhysicalSize);
+      addTearDown(probador.view.resetDevicePixelRatio);
+
+      final modelo_desde_detalles = EvaluacionConsolidadaModelo.desdeJson({
+        'becario_id': 2,
+        'periodo_id': 2,
+        'periodo_nombre': 'Semestre II - 2026',
+        'calificacion_total_100': 45.0,
+        'calificacion_vigesimal': 9.0,
+        'detalles': [
+          {
+            'modulo_id': 1,
+            'nombre': 'Liderazgo en la Iglesia',
+            'evaluador_rol': 'Pastor',
+            'peso_porcentaje': 25,
+            'puntaje': 90,
+            'contribucion_ponderada': 22.5,
+            'estado': 'completado',
+          },
+          {
+            'modulo_id': 2,
+            'nombre': 'Autoevaluación Académica',
+            'evaluador_rol': 'Becario',
+            'peso_porcentaje': 20,
+            'puntaje': 0,
+            'contribucion_ponderada': 0,
+            'estado': 'en_revision_administracion',
+            'archivo_record_academico': 'https://pub-r2.dev/academicos/record.pdf',
+          },
+          {
+            'modulo_id': 3,
+            'nombre': 'Evaluación del Mentor',
+            'evaluador_rol': 'Mentor',
+            'peso_porcentaje': 25,
+            'puntaje': 0,
+            'contribucion_ponderada': 0,
+            'estado': 'observado',
+          },
+          {
+            'modulo_id': 4,
+            'nombre': 'Evaluación Escuela de Líderes',
+            'evaluador_rol': 'Facilitador',
+            'peso_porcentaje': 15,
+            'puntaje': 0,
+            'contribucion_ponderada': 0,
+            'estado': 'pendiente',
+          },
+          {
+            'modulo_id': 5,
+            'nombre': 'Evaluación Socioeconómica',
+            'evaluador_rol': 'Trabajador Social',
+            'peso_porcentaje': 15,
+            'puntaje': 0,
+            'contribucion_ponderada': 0,
+            'estado': 'pendiente',
+          },
+        ],
+      });
+
+      await probador.pumpWidget(
+        ProviderScope(
+          overrides: [
+            evaluacion_consolidada_proveedor.overrideWith(
+              (ref) async => Resultado.exitoso(modelo_desde_detalles),
+            ),
+          ],
+          child: const MaterialApp(
+            home: EvaluacionesPantalla(),
+          ),
+        ),
+      );
+
+      await probador.pumpAndSettle();
+
+      expect(find.text('Aprobado'), findsOneWidget);
+      expect(find.text('En revisión'), findsOneWidget);
+      expect(find.text('Observado'), findsOneWidget);
+      expect(find.text('Pendiente'), findsNWidgets(2));
+    });
   });
 }

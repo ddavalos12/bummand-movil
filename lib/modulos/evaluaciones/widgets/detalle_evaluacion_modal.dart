@@ -17,6 +17,7 @@ import '../modelos/evaluacion-modelo.dart';
 import '../modelos/pregunta-bienestar-modelo.dart';
 import '../proveedores/evaluaciones-proveedor.dart';
 import '../repositorios/evaluaciones-repositorio.dart';
+import 'avisos-modal-evaluacion.dart';
 import 'botones-accion-evaluacion.dart';
 import 'formulario_f03_dialogo.dart';
 
@@ -641,11 +642,10 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     }
   }
 
-  int _periodo_seleccionado_id = 1;
-
-  static const List<Map<String, dynamic>> PERIODOS_ACADEMICOS = [
-    {"id": 1, "nombre": "Periodo Activo", "activo": true},
-  ];
+  int _periodo_seleccionado_id = 0;
+  String _periodo_nombre_activo = "Periodo Activo";
+  String? _mensaje_error;
+  String? _mensaje_exito;
 
   final Map<int, Map<String, dynamic>> _docs_por_periodo = {};
 
@@ -668,6 +668,83 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     super.dispose();
   }
 
+  int _resolverPeriodoIdEfectivo(EvaluacionConsolidadaModelo? datos) {
+    if (_periodo_seleccionado_id > 0) return _periodo_seleccionado_id;
+    final id_modelo = datos?.periodo_id ?? 0;
+    return id_modelo > 0 ? id_modelo : 0;
+  }
+
+  String _extraerNombreArchivoDesdeUrl(String url_o_nombre) {
+    final limpio = url_o_nombre.trim().split('?').first.split('#').first;
+    final partes = limpio.split('/');
+    return partes.isNotEmpty && partes.last.trim().isNotEmpty
+        ? partes.last.trim()
+        : limpio;
+  }
+
+  void _sincronizarEstadoDesdeConsolidado(
+    EvaluacionConsolidadaModelo? datos,
+  ) {
+    if (datos == null) return;
+    if (datos.periodo_id > 0 && _periodo_seleccionado_id == 0) {
+      _periodo_seleccionado_id = datos.periodo_id;
+    }
+    if (datos.periodo_nombre.trim().isNotEmpty) {
+      _periodo_nombre_activo = datos.periodo_nombre.trim();
+    }
+
+    DetalleModuloEvaluacion? mod_academico;
+    for (final mod in datos.desglose_modulos) {
+      if (mod.modulo_id == 2) {
+        mod_academico = mod;
+        break;
+      }
+    }
+    if (mod_academico == null) return;
+
+    final doc = _docActual;
+    final docs_map = mod_academico.documentos;
+    final estado_mod = mod_academico.estado.trim().toLowerCase();
+    final es_aprobado =
+        estado_mod.contains('aprob') ||
+        estado_mod.contains('complet') ||
+        estado_mod.contains('convalid');
+
+    final rec_meta = docs_map?['record_academico'] is Map
+        ? Map<String, dynamic>.from(docs_map!['record_academico'] as Map)
+        : null;
+    final rec_url = mod_academico.archivo_record_academico ??
+        rec_meta?['url']?.toString();
+    if (doc['record_nombre'] == null &&
+        rec_url != null &&
+        rec_url.trim().isNotEmpty) {
+      doc['record_nombre'] =
+          rec_meta?['nombre']?.toString().trim().isNotEmpty == true
+              ? rec_meta!['nombre'].toString().trim()
+              : _extraerNombreArchivoDesdeUrl(rec_url);
+      doc['record_tamano'] = rec_meta?['tamano']?.toString();
+      doc['record_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
+      doc['record_remoto'] = true;
+    }
+
+    final his_meta = docs_map?['historial_academico'] is Map
+        ? Map<String, dynamic>.from(docs_map!['historial_academico'] as Map)
+        : null;
+    final his_url = mod_academico.archivo_historial_academico ??
+        his_meta?['url']?.toString();
+    if (doc['historial_nombre'] == null &&
+        his_url != null &&
+        his_url.trim().isNotEmpty) {
+      doc['historial_nombre'] =
+          his_meta?['nombre']?.toString().trim().isNotEmpty == true
+              ? his_meta!['nombre'].toString().trim()
+              : _extraerNombreArchivoDesdeUrl(his_url);
+      doc['historial_tamano'] = his_meta?['tamano']?.toString();
+      doc['historial_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
+      doc['historial_remoto'] = true;
+    }
+  }
+
   Future<void> _subirDocumento({required bool es_record}) async {
     try {
       final resultado = await FilePicker.pickFiles(
@@ -678,12 +755,22 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
       if (resultado.isNotEmpty) {
         final archivo = resultado.first;
         final bytes = await archivo.readAsBytes();
+        if (!mounted) return;
         final tamano_bytes = archivo.lengthSync() ?? bytes.length;
         final tamano = tamano_bytes > 1024 * 1024
             ? "${(tamano_bytes / (1024 * 1024)).toStringAsFixed(1)} MB"
             : "${(tamano_bytes / 1024).toStringAsFixed(1)} KB";
 
+        final datos_actuales = _obtenerContenedorRiverpod(context)
+            ?.read(evaluacion_consolidada_proveedor)
+            .asData
+            ?.value
+            .datos;
+        final periodo_id_envio = _resolverPeriodoIdEfectivo(datos_actuales);
+
         setState(() {
+          _mensaje_error = null;
+          _mensaje_exito = null;
           if (es_record) {
             _subiendo_record = true;
           } else {
@@ -692,7 +779,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         });
 
         final res = await _repositorio.subirDocumentoAcademico(
-          periodo_id: _periodo_seleccionado_id,
+          periodo_id: periodo_id_envio,
           tipo_documento: es_record ? 'record_academico' : 'historial_academico',
           bytes: bytes,
           nombre_archivo: archivo.name,
@@ -705,55 +792,65 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             if (res.exito) {
               _docActual["record_nombre"] = archivo.name;
               _docActual["record_tamano"] = tamano;
-              _docActual["record_estado"] = "Enviado a Administración";
+              _docActual["record_estado"] = "Subido ✓";
+              _docActual["record_remoto"] = true;
             }
           } else {
             _subiendo_historial = false;
             if (res.exito) {
               _docActual["historial_nombre"] = archivo.name;
               _docActual["historial_tamano"] = tamano;
-              _docActual["historial_estado"] = "Enviado a Administración";
+              _docActual["historial_estado"] = "Subido ✓";
+              _docActual["historial_remoto"] = true;
             }
           }
         });
 
         if (!res.exito) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(res.error ?? "No se pudo subir el documento al servidor."),
-              backgroundColor: const Color(0xFFDC2626),
-            ),
+          final msg_error =
+              res.error ?? "No se pudo subir el documento al servidor.";
+          setState(() {
+            _mensaje_error = msg_error;
+            _mensaje_exito = null;
+          });
+          mostrarAvisoSobreModal(
+            context,
+            mensaje: msg_error,
+            es_error: true,
           );
           return;
         }
+
+        final msg_exito = es_record
+            ? "Récord Académico (${archivo.name}) subido correctamente para revisión por Administración."
+            : "Historial Académico (${archivo.name}) subido correctamente para revisión por Administración.";
+        setState(() {
+          _mensaje_error = null;
+          _mensaje_exito = msg_exito;
+        });
 
         _obtenerContenedorRiverpod(context)?.invalidate(
           evaluacion_consolidada_proveedor,
         );
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              es_record
-                  ? "✓ Récord Académico recibido para revisión directa por Administración."
-                  : "✓ Historial Académico recibido para revisión directa por Administración.",
-            ),
-            backgroundColor: BumandColores.AZUL_DIACONIA,
-            duration: const Duration(seconds: 3),
-          ),
+        mostrarAvisoSobreModal(
+          context,
+          mensaje: "✓ $msg_exito",
         );
       }
     } catch (e) {
       if (!mounted) return;
+      final msg_error = "Error al cargar documento: $e";
       setState(() {
         _subiendo_record = false;
         _subiendo_historial = false;
+        _mensaje_error = msg_error;
+        _mensaje_exito = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error al cargar documento: $e"),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: msg_error,
+        es_error: true,
       );
     }
   }
@@ -764,10 +861,12 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         _docActual["record_nombre"] = null;
         _docActual["record_tamano"] = null;
         _docActual["record_estado"] = "Pendiente de subida";
+        _docActual["record_remoto"] = false;
       } else {
         _docActual["historial_nombre"] = null;
         _docActual["historial_tamano"] = null;
         _docActual["historial_estado"] = "Pendiente de subida";
+        _docActual["historial_remoto"] = false;
       }
     });
   }
@@ -791,26 +890,49 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
       return Consumer(
         builder: (context, ref, _) {
           final evaluacion_async = ref.watch(evaluacion_consolidada_proveedor);
-          final estado_servidor = _extraerEstadoServidor(
-            evaluacion_async.asData?.value.datos,
-          );
-          return _construirModalContenido(context, estado_servidor);
+          final datos = evaluacion_async.asData?.value.datos;
+          _sincronizarEstadoDesdeConsolidado(datos);
+          final estado_servidor = _extraerEstadoServidor(datos);
+          return _construirModalContenido(context, estado_servidor, datos);
         },
       );
     }
-    return _construirModalContenido(context, 'pendiente');
+    return _construirModalContenido(context, 'pendiente', null);
   }
 
   Widget _construirModalContenido(
     BuildContext context,
     String estado_servidor,
+    EvaluacionConsolidadaModelo? datos_consolidados,
   ) {
-    final periodo_actual = PERIODOS_ACADEMICOS.firstWhere(
-      (p) => p["id"] == _periodo_seleccionado_id,
-      orElse: () => PERIODOS_ACADEMICOS.first,
-    );
-    final ya_enviado_servidor =
-        estado_servidor != 'pendiente' && estado_servidor != 'borrador';
+    final periodo_id_activo = _resolverPeriodoIdEfectivo(datos_consolidados);
+    final periodo_nombre =
+        (datos_consolidados?.periodo_nombre.trim().isNotEmpty == true)
+            ? datos_consolidados!.periodo_nombre.trim()
+            : _periodo_nombre_activo;
+    final es_finalizado_servidor =
+        estado_servidor == 'completado' ||
+        estado_servidor == 'completada' ||
+        estado_servidor == 'aprobado' ||
+        estado_servidor == 'aprobada' ||
+        estado_servidor == 'pre_evaluado';
+    final es_observado_servidor = estado_servidor.contains('observ');
+    final tiene_record_remoto = _docActual['record_remoto'] == true;
+    final tiene_historial_remoto = _docActual['historial_remoto'] == true;
+    final ambos_cargados_servidor =
+        tiene_record_remoto && tiene_historial_remoto;
+    final ya_enviado_completo =
+        es_finalizado_servidor ||
+        (!es_observado_servidor &&
+            estado_servidor != 'pendiente' &&
+            estado_servidor != 'borrador' &&
+            ambos_cargados_servidor);
+    final puede_subir_record =
+        !es_finalizado_servidor &&
+        (es_observado_servidor || !tiene_record_remoto);
+    final puede_subir_historial =
+        !es_finalizado_servidor &&
+        (es_observado_servidor || !tiene_historial_remoto);
 
     return SafeArea(
       top: true,
@@ -890,6 +1012,22 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 color: Colors.grey.shade600,
               ),
             ),
+            if (_mensaje_error != null) ...[
+              const SizedBox(height: 10),
+              BannerAvisoModal(
+                mensaje: _mensaje_error!,
+                es_error: true,
+                al_cerrar: () => setState(() => _mensaje_error = null),
+              ),
+            ],
+            if (_mensaje_exito != null) ...[
+              const SizedBox(height: 10),
+              BannerAvisoModal(
+                mensaje: _mensaje_exito!,
+                es_error: false,
+                al_cerrar: () => setState(() => _mensaje_exito = null),
+              ),
+            ],
             const SizedBox(height: 12),
 
             // Badge de Revisión Directa por Administración
@@ -936,9 +1074,9 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             ),
             const SizedBox(height: 14),
 
-            // Selector dinámico de semestre
+            // Semestre activo resuelto desde el servidor
             const Text(
-              "Selecciona el Semestre Académico:",
+              "Semestre Académico Vigente:",
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
@@ -946,77 +1084,57 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
               ),
             ),
             const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: PERIODOS_ACADEMICOS.map((periodo) {
-                  final es_seleccionado = periodo["id"] == _periodo_seleccionado_id;
-                  final es_activo = periodo["activo"] == true;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      selected: es_seleccionado,
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            periodo["nombre"] as String,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight:
-                                  es_seleccionado ? FontWeight.bold : FontWeight.w500,
-                              color: es_seleccionado
-                                  ? Colors.white
-                                  : const Color(0xFF334155),
-                            ),
-                          ),
-                          if (es_activo) ...[
-                            const SizedBox(width: 4),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: es_seleccionado
-                                    ? Colors.white.withValues(alpha: 0.25)
-                                    : const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                "Activo",
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: es_seleccionado
-                                      ? Colors.white
-                                      : const Color(0xFF15803D),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ChoiceChip(
+                selected: true,
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      periodo_nombre,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
                       ),
-                      selectedColor: BumandColores.AZUL_DIACONIA,
-                      backgroundColor: const Color(0xFFF1F5F9),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                          color: es_seleccionado
-                              ? BumandColores.AZUL_DIACONIA
-                              : const Color(0xFFCBD5E1),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        "Activo",
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
                         ),
                       ),
-                      onSelected: (val) {
-                        if (val) {
-                          setState(() {
-                            _periodo_seleccionado_id = periodo["id"] as int;
-                          });
-                        }
-                      },
                     ),
-                  );
-                }).toList(),
+                  ],
+                ),
+                selectedColor: BumandColores.AZUL_DIACONIA,
+                backgroundColor: const Color(0xFFF1F5F9),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(
+                    color: BumandColores.AZUL_DIACONIA,
+                  ),
+                ),
+                onSelected: (_) {
+                  if (periodo_id_activo > 0) {
+                    setState(() {
+                      _periodo_seleccionado_id = periodo_id_activo;
+                    });
+                  }
+                },
               ),
             ),
             const SizedBox(height: 16),
@@ -1024,19 +1142,19 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             // Tarjeta 1: Subir Récord Académico
             _construirTarjetaDocumento(
               titulo: "1. Récord Académico",
-              subtitulo: "Calificaciones oficiales del ${periodo_actual['nombre']}",
+              subtitulo: "Calificaciones oficiales del $periodo_nombre",
               nombre_archivo: _docActual["record_nombre"] as String?,
               tamano_archivo: _docActual["record_tamano"] as String?,
               estado: _docActual["record_estado"] as String,
               icono: Icons.description_outlined,
               color_icono: const Color(0xFF2563EB),
               cargando: _subiendo_record,
-              habilitado: !ya_enviado_servidor,
+              habilitado: puede_subir_record,
               alSubir: () => _subirDocumento(es_record: true),
               alEliminar: () => _eliminarDocumento(es_record: true),
               texto_boton: _docActual["record_nombre"] == null
                   ? "Subir Récord Académico"
-                  : "Cambiar Récord",
+                  : (puede_subir_record ? "Cambiar Récord" : "Récord Subido ✓"),
             ),
             const SizedBox(height: 12),
 
@@ -1050,12 +1168,12 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
               icono: Icons.history_edu_outlined,
               color_icono: const Color(0xFF0D9488),
               cargando: _subiendo_historial,
-              habilitado: !ya_enviado_servidor,
+              habilitado: puede_subir_historial,
               alSubir: () => _subirDocumento(es_record: false),
               alEliminar: () => _eliminarDocumento(es_record: false),
               texto_boton: _docActual["historial_nombre"] == null
                   ? "Subir Historial Académico"
-                  : "Cambiar Historial",
+                  : (puede_subir_historial ? "Cambiar Historial" : "Historial Subido ✓"),
             ),
             const SizedBox(height: 16),
 
@@ -1074,7 +1192,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 const SizedBox(height: 6),
                 TextField(
                   controller: _promedio_ctrl,
-                  enabled: !ya_enviado_servidor,
+                  enabled: !ya_enviado_completo,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     hintText: "Ej. 82.50",
@@ -1092,7 +1210,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             ),
             const SizedBox(height: 20),
 
-            if (ya_enviado_servidor) ...[
+            if (ya_enviado_completo) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(12),
@@ -1111,7 +1229,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        "Documentación académica ya enviada. No es posible reenviar.",
+                        "Documentación académica completa enviada para este periodo. En espera de validación por Administración.",
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -1131,22 +1249,26 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 final ambos_aprobados =
                     estado_rec.contains("aprob") && estado_his.contains("aprob");
                 final alguno_enviado =
-                    ya_enviado_servidor ||
+                    ya_enviado_completo ||
+                    estado_rec.contains("subid") ||
+                    estado_his.contains("subid") ||
                     estado_rec.contains("enviad") ||
                     estado_his.contains("enviad") ||
                     estado_rec.contains("aprob") ||
                     estado_his.contains("aprob");
 
                 void confirmarEnvio() {
-                  if (ya_enviado_servidor) return;
+                  if (ya_enviado_completo) return;
                   if (!alguno_enviado) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          "Debes subir primero tu Récord o Historial Académico.",
-                        ),
-                        backgroundColor: Color(0xFFDC2626),
-                      ),
+                    const msg = "Debes subir primero tu Récord o Historial Académico.";
+                    setState(() {
+                      _mensaje_error = msg;
+                      _mensaje_exito = null;
+                    });
+                    mostrarAvisoSobreModal(
+                      context,
+                      mensaje: msg,
+                      es_error: true,
                     );
                     return;
                   }
@@ -1154,29 +1276,28 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                     evaluacion_consolidada_proveedor,
                   );
                   Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
+                  mostrarAvisoSobreModal(
+                    context,
+                    mensaje:
                         "✓ Documentación académica enviada para revisión por Administración.",
-                      ),
-                      backgroundColor: BumandColores.AZUL_DIACONIA,
-                      duration: Duration(seconds: 3),
-                    ),
+                    duracion: const Duration(seconds: 3),
                   );
                 }
 
                 return BotonesAccionEvaluacion(
                   expandir: true,
                   mostrar_revisar: false,
-                  estado: (ambos_aprobados || alguno_enviado)
+                  estado: (ambos_aprobados || ya_enviado_completo)
                       ? EstadoAccionEvaluacion.completado
                       : EstadoAccionEvaluacion.pendiente,
-                  texto_pendiente: "Confirmar Envío",
+                  texto_pendiente: alguno_enviado
+                      ? "Finalizar y Cerrar"
+                      : "Confirmar Envío",
                   icono_pendiente: Icons.check_circle_outline,
                   al_ejecutar_pendiente: confirmarEnvio,
                   texto_completado: ambos_aprobados ? "Aprobado" : "Enviado",
                   al_hacer_clic_completado:
-                      ya_enviado_servidor ? null : confirmarEnvio,
+                      ya_enviado_completo ? null : confirmarEnvio,
                 );
               },
             ),
@@ -1202,19 +1323,21 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     required VoidCallback alEliminar,
     required String texto_boton,
   }) {
-    final es_aprobado = estado.toLowerCase().contains("aprobado");
-    final es_enviado = estado.toLowerCase().contains("enviado");
+    final estado_lower = estado.toLowerCase();
+    final es_aprobado = estado_lower.contains("aprobado");
+    final es_subido = estado_lower.contains("subido");
+    final es_enviado = estado_lower.contains("enviado");
 
     Color color_badge_fondo = const Color(0xFFFEF3C7);
     Color color_badge_borde = const Color(0xFFFDE68A);
     Color color_badge_texto = const Color(0xFFB45309);
     IconData icono_badge = Icons.hourglass_empty;
 
-    if (es_aprobado) {
+    if (es_aprobado || es_subido) {
       color_badge_fondo = const Color(0xFFDCFCE7);
       color_badge_borde = const Color(0xFF86EFAC);
       color_badge_texto = const Color(0xFF15803D);
-      icono_badge = Icons.verified_rounded;
+      icono_badge = es_aprobado ? Icons.verified_rounded : Icons.check_circle_rounded;
     } else if (es_enviado) {
       color_badge_fondo = const Color(0xFFEFF6FF);
       color_badge_borde = const Color(0xFFBFDBFE);
@@ -1895,9 +2018,21 @@ class _FormularioSupervisorEvaluadorState
       },
     };
 
+    int periodo_id_mentor = 0;
+    try {
+      final contenedor = ProviderScope.containerOf(context, listen: false);
+      periodo_id_mentor = contenedor
+              .read(evaluacion_consolidada_proveedor)
+              .asData
+              ?.value
+              .datos
+              ?.periodo_id ??
+          0;
+    } catch (_) {}
+
     final resultado = await _repositorio.enviarEvaluacionMentorQr(
       becario_id: widget.becario_id,
-      periodo_id: 1,
+      periodo_id: periodo_id_mentor,
       supervisor_nombre: _mentor_ctrl.text.trim(),
       modalidad_llenado: widget.modalidad_llenado,
       codigo_verificacion: widget.codigo_verificacion,
@@ -1914,19 +2049,16 @@ class _FormularioSupervisorEvaluadorState
 
     if (resultado.exito) {
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("✓ Evaluación del Mentor registrada exitosamente en BUMAND."),
-          backgroundColor: BumandColores.azulMarinoProfundo,
-          duration: Duration(seconds: 4),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "✓ Evaluación del Mentor registrada exitosamente en BUMAND.",
+        duracion: const Duration(seconds: 4),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(resultado.error ?? "No se pudo registrar la evaluación."),
-          backgroundColor: Colors.red.shade700,
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: resultado.error ?? "No se pudo registrar la evaluación.",
+        es_error: true,
       );
     }
   }
@@ -2518,11 +2650,10 @@ class _ReceptorLideresClassroomModalState
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error al seleccionar evidencia: $e"),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "Error al seleccionar evidencia: $e",
+        es_error: true,
       );
     }
   }
@@ -2530,11 +2661,10 @@ class _ReceptorLideresClassroomModalState
   Future<void> _entregarTarea(int numero_tarea) async {
     final evidencia = _evidencias_seleccionadas[numero_tarea];
     if (evidencia == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Por favor adjunta un archivo o informe de evidencia antes de entregar."),
-          backgroundColor: Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "Por favor adjunta un archivo o informe de evidencia antes de entregar.",
+        es_error: true,
       );
       return;
     }
@@ -2559,11 +2689,10 @@ class _ReceptorLideresClassroomModalState
       setState(() {
         _entregando_por_tarea[numero_tarea] = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res_subida.error ?? "Error al subir el archivo de evidencia."),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: res_subida.error ?? "Error al subir el archivo de evidencia.",
+        es_error: true,
       );
       return;
     }
@@ -2575,11 +2704,10 @@ class _ReceptorLideresClassroomModalState
         .trim();
     if (url_evidencia.isEmpty) {
       setState(() => _entregando_por_tarea[numero_tarea] = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("El servidor no devolvió una URL válida para la evidencia."),
-          backgroundColor: Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "El servidor no devolvió una URL válida para la evidencia.",
+        es_error: true,
       );
       return;
     }
@@ -2600,11 +2728,10 @@ class _ReceptorLideresClassroomModalState
       setState(() {
         _entregando_por_tarea[numero_tarea] = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res_entrega.error ?? "Error al registrar la entrega de la tarea."),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: res_entrega.error ?? "Error al registrar la entrega de la tarea.",
+        es_error: true,
       );
       return;
     }
@@ -2625,12 +2752,10 @@ class _ReceptorLideresClassroomModalState
       }
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text("✓ Tarea $numero_tarea entregada exitosamente en el aula virtual CETI."),
-        backgroundColor: BumandColores.AZUL_DIACONIA,
-        duration: const Duration(seconds: 3),
-      ),
+    mostrarAvisoSobreModal(
+      context,
+      mensaje: "✓ Tarea $numero_tarea entregada exitosamente en el aula virtual CETI.",
+      duracion: const Duration(seconds: 3),
     );
   }
 
@@ -2731,11 +2856,10 @@ class _ReceptorLideresClassroomModalState
 
               if (!mounted) return;
               if (!res_rev.exito) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(res_rev.error ?? "Error al observar la tarea."),
-                    backgroundColor: const Color(0xFFDC2626),
-                  ),
+                mostrarAvisoSobreModal(
+                  context,
+                  mensaje: res_rev.error ?? "Error al observar la tarea.",
+                  es_error: true,
                 );
                 return;
               }
@@ -2750,11 +2874,10 @@ class _ReceptorLideresClassroomModalState
                 }
               });
 
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text("Tarea ${tarea.numero} marcada como OBSERVADA / RECHAZADA."),
-                  backgroundColor: const Color(0xFFDC2626),
-                ),
+              mostrarAvisoSobreModal(
+                context,
+                mensaje: "Tarea ${tarea.numero} marcada como OBSERVADA / RECHAZADA.",
+                es_error: true,
               );
             },
             style: OutlinedButton.styleFrom(
@@ -2768,11 +2891,10 @@ class _ReceptorLideresClassroomModalState
             onPressed: () async {
               final puntaje = double.tryParse(puntaje_ctrl.text.trim());
               if (puntaje == null || puntaje < 0 || puntaje > 100) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text("Ingresa un puntaje válido entre 0 y 100."),
-                    backgroundColor: Color(0xFFDC2626),
-                  ),
+                mostrarAvisoSobreModal(
+                  context,
+                  mensaje: "Ingresa un puntaje válido entre 0 y 100.",
+                  es_error: true,
                 );
                 return;
               }
@@ -2791,11 +2913,10 @@ class _ReceptorLideresClassroomModalState
 
               if (!mounted) return;
               if (!res_rev.exito) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(res_rev.error ?? "Error al guardar la revisión."),
-                    backgroundColor: const Color(0xFFDC2626),
-                  ),
+                mostrarAvisoSobreModal(
+                  context,
+                  mensaje: res_rev.error ?? "Error al guardar la revisión.",
+                  es_error: true,
                 );
                 return;
               }
@@ -2810,11 +2931,9 @@ class _ReceptorLideresClassroomModalState
                 }
               });
 
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text("✓ Tarea ${tarea.numero} aprobada y sellada como REVISADA."),
-                  backgroundColor: const Color(0xFF15803D),
-                ),
+              mostrarAvisoSobreModal(
+                context,
+                mensaje: "✓ Tarea ${tarea.numero} aprobada y sellada como REVISADA.",
               );
             },
             style: ElevatedButton.styleFrom(
@@ -3023,17 +3142,13 @@ class _ReceptorLideresClassroomModalState
                           Navigator.of(ctx).pop();
                         }
                         if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              abierto
-                                  ? (es_pdf
-                                      ? "Abriendo material PDF en una nueva pestaña"
-                                      : "Abriendo enlace de lectura en el navegador")
-                                  : "Enlace copiado al portapapeles para abrir en el navegador",
-                            ),
-                            backgroundColor: BumandColores.AZUL_DIACONIA,
-                          ),
+                        mostrarAvisoSobreModal(
+                          context,
+                          mensaje: abierto
+                              ? (es_pdf
+                                  ? "Abriendo material PDF en una nueva pestaña"
+                                  : "Abriendo enlace de lectura en el navegador")
+                              : "Enlace copiado al portapapeles para abrir en el navegador",
                         );
                       },
                       style: ElevatedButton.styleFrom(
@@ -4172,16 +4287,27 @@ class _ReceptorSocioeconomicoModalState
   Future<void> _enviarCuestionarioBienestar() async {
     if (_respuestas.length < _preguntas.length) {
       final faltantes = _preguntas.length - _respuestas.length;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Aún te faltan $faltantes preguntas por responder."),
-          backgroundColor: BumandColores.amarilloRadiante,
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "Aún te faltan $faltantes preguntas por responder.",
+        es_advertencia: true,
       );
       return;
     }
 
     setState(() => _enviando = true);
+
+    int periodo_id_socio = 0;
+    try {
+      final contenedor = ProviderScope.containerOf(context, listen: false);
+      periodo_id_socio = contenedor
+              .read(evaluacion_consolidada_proveedor)
+              .asData
+              ?.value
+              .datos
+              ?.periodo_id ??
+          0;
+    } catch (_) {}
 
     final becario_id = await _obtenerBecarioIdAutenticado(context);
 
@@ -4192,7 +4318,7 @@ class _ReceptorSocioeconomicoModalState
 
     final resultado = await _repositorio.enviarEvaluacionSocioeconomica(
       becario_id: becario_id,
-      periodo_id: 1,
+      periodo_id: periodo_id_socio,
       respuestas: respuestas_dto,
     );
 
@@ -4202,19 +4328,16 @@ class _ReceptorSocioeconomicoModalState
     if (resultado.exito) {
       setState(() => _enviado_exitosamente = true);
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("✓ Cuestionario de Bienestar Universitario enviado exitosamente."),
-          backgroundColor: BumandColores.azulMarinoProfundo,
-          duration: Duration(seconds: 3),
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: "✓ Cuestionario de Bienestar Universitario enviado exitosamente.",
+        duracion: const Duration(seconds: 3),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(resultado.error ?? "Error al enviar cuestionario."),
-          backgroundColor: Colors.red.shade700,
-        ),
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: resultado.error ?? "Error al enviar cuestionario.",
+        es_error: true,
       );
     }
   }

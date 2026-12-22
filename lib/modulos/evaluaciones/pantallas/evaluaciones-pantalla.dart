@@ -614,12 +614,15 @@ class _EvaluacionesPantallaState extends ConsumerState<EvaluacionesPantalla> {
             for (final mod in desglose) {
               if (mod.modulo_id == numero && mod.estado.trim().isNotEmpty) {
                 final e = mod.estado.trim().toLowerCase();
-                if (e.contains("aprob")) return "Aprobado";
-                if (e.contains("convalid")) return "Convalidado";
+                if (e.contains("aprob") ||
+                    e.contains("convalid") ||
+                    e.contains("complet")) {
+                  return "Aprobado";
+                }
+                if (e.contains("revis") || e.contains("pre_evaluado")) {
+                  return "En revisión";
+                }
                 if (e.contains("enviad") ||
-                    e.contains("complet") ||
-                    e.contains("revis") ||
-                    e.contains("pre_evaluado") ||
                     e.contains("recib") ||
                     e.contains("evaluad")) {
                   return "Enviado";
@@ -765,18 +768,51 @@ class _EvaluacionesPantallaState extends ConsumerState<EvaluacionesPantalla> {
   }) {
     final color_icono = _obtenerColorModulo(numero);
     final estado_lower = estado.toLowerCase();
-    final es_completado =
+    final es_aprobado =
         estado_lower.contains("complet") ||
-        estado_lower.contains("recib") ||
         estado_lower.contains("aprob") ||
-        estado_lower.contains("convalid") ||
+        estado_lower.contains("convalid");
+    final es_en_revision =
         estado_lower.contains("revis") ||
-        estado_lower.contains("enviad");
+        estado_lower.contains("enviad") ||
+        estado_lower.contains("recib");
+    final es_completado = es_aprobado || es_en_revision;
     final es_observado = estado_lower.contains("observ");
-    final bloquear_reapertura = es_completado && (numero == 2 || numero == 5);
+    final bloquear_reapertura = es_completado && numero == 5;
     final texto_accion = es_completado
-        ? (numero == 1 ? "Enviado · Ver / PDF" : (bloquear_reapertura ? "Enviado ✓" : accion))
+        ? (numero == 1
+              ? "Enviado · Ver / PDF"
+              : (numero == 2
+                    ? (es_aprobado ? "Aprobado · Ver" : "Ver / Subir documentos")
+                    : (bloquear_reapertura ? "Enviado ✓" : accion)))
         : accion;
+
+    final Color color_borde_tarjeta = es_aprobado
+        ? const Color(0xFF86EFAC)
+        : es_en_revision
+            ? const Color(0xFF93C5FD)
+            : _BORDE;
+    final Color color_badge_fondo = es_aprobado
+        ? const Color(0xFFECFDF5)
+        : es_en_revision
+            ? const Color(0xFFEFF6FF)
+            : es_observado
+                ? const Color(0xFFFFF1F2)
+                : const Color(0xFFFEF3C7);
+    final Color color_badge_borde = es_aprobado
+        ? const Color(0xFF86EFAC)
+        : es_en_revision
+            ? const Color(0xFFBFDBFE)
+            : es_observado
+                ? const Color(0xFFFDA4AF)
+                : const Color(0xFFFDE68A);
+    final Color color_badge_texto = es_aprobado
+        ? const Color(0xFF047857)
+        : es_en_revision
+            ? const Color(0xFF1D4ED8)
+            : es_observado
+                ? const Color(0xFF9F1239)
+                : const Color(0xFFB45309);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -784,7 +820,7 @@ class _EvaluacionesPantallaState extends ConsumerState<EvaluacionesPantalla> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: es_completado ? const Color(0xFF86EFAC) : _BORDE,
+          color: color_borde_tarjeta,
         ),
         boxShadow: [
           BoxShadow(
@@ -874,28 +910,16 @@ class _EvaluacionesPantallaState extends ConsumerState<EvaluacionesPantalla> {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: es_completado
-                            ? const Color(0xFFECFDF5)
-                            : es_observado
-                            ? const Color(0xFFFFF1F2)
-                            : const Color(0xFFFEF3C7),
+                        color: color_badge_fondo,
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: es_completado
-                              ? const Color(0xFF86EFAC)
-                              : es_observado
-                              ? const Color(0xFFFDA4AF)
-                              : const Color(0xFFFDE68A),
+                          color: color_badge_borde,
                         ),
                       ),
                       child: Text(
                         estado,
                         style: TextStyle(
-                          color: es_completado
-                              ? const Color(0xFF047857)
-                              : es_observado
-                              ? const Color(0xFF9F1239)
-                              : const Color(0xFFB45309),
+                          color: color_badge_texto,
                           fontWeight: FontWeight.bold,
                           fontSize: 10.5,
                         ),
