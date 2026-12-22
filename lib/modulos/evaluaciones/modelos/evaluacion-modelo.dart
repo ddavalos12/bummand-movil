@@ -7,6 +7,7 @@ class DetalleModuloEvaluacion {
   final double contribucion_ponderada;
   final String estado; // "pendiente", "en_revision_administracion", "completado", "observado"
   final String? observaciones;
+  final double? promedio_academico;
   final String? archivo_record_academico;
   final String? archivo_historial_academico;
   final Map<String, dynamic>? documentos;
@@ -20,6 +21,7 @@ class DetalleModuloEvaluacion {
     required this.contribucion_ponderada,
     required this.estado,
     this.observaciones,
+    this.promedio_academico,
     this.archivo_record_academico,
     this.archivo_historial_academico,
     this.documentos,
@@ -27,6 +29,8 @@ class DetalleModuloEvaluacion {
 
   factory DetalleModuloEvaluacion.desdeJson(Map<String, dynamic> json) {
     final docs_raw = json["documentos"];
+    final prom_raw = json["promedio_academico"] ??
+        (docs_raw is Map ? docs_raw["promedio_academico"] : null);
     return DetalleModuloEvaluacion(
       modulo_id: json["modulo_id"] is int
           ? json["modulo_id"]
@@ -42,6 +46,8 @@ class DetalleModuloEvaluacion {
           0.0,
       estado: json["estado"]?.toString() ?? "pendiente",
       observaciones: json["observaciones"]?.toString(),
+      promedio_academico:
+          prom_raw != null ? double.tryParse(prom_raw.toString()) : null,
       archivo_record_academico: json["archivo_record_academico"]?.toString(),
       archivo_historial_academico:
           json["archivo_historial_academico"]?.toString(),
@@ -60,6 +66,7 @@ class DetalleModuloEvaluacion {
     "contribucion_ponderada": contribucion_ponderada,
     "estado": estado,
     "observaciones": observaciones,
+    if (promedio_academico != null) "promedio_academico": promedio_academico,
     if (archivo_record_academico != null)
       "archivo_record_academico": archivo_record_academico,
     if (archivo_historial_academico != null)

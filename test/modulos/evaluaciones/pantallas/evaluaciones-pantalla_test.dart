@@ -6,6 +6,7 @@ import 'package:bumand_movil/nucleo/utilidades/resultado.dart';
 import 'package:bumand_movil/modulos/evaluaciones/modelos/evaluacion-modelo.dart';
 import 'package:bumand_movil/modulos/evaluaciones/proveedores/evaluaciones-proveedor.dart';
 import 'package:bumand_movil/modulos/evaluaciones/pantallas/evaluaciones-pantalla.dart';
+import 'package:bumand_movil/modulos/evaluaciones/widgets/detalle_evaluacion_modal.dart';
 
 void main() {
   group('EvaluacionesPantalla Pruebas de Widget', () {
@@ -190,6 +191,136 @@ void main() {
       expect(find.text('En revisión'), findsOneWidget);
       expect(find.text('Observado'), findsOneWidget);
       expect(find.text('Pendiente'), findsNWidgets(2));
+    });
+
+    testWidgets('Receptor Académico mantiene habilitado el promedio si documentos fueron subidos con promedio 0.0', (
+      WidgetTester probador,
+    ) async {
+      probador.view.physicalSize = const Size(1080, 2400);
+      probador.view.devicePixelRatio = 1.0;
+      addTearDown(probador.view.resetPhysicalSize);
+      addTearDown(probador.view.resetDevicePixelRatio);
+
+      const modelo_sin_promedio = EvaluacionConsolidadaModelo(
+        becario_id: 2,
+        periodo_id: 2,
+        periodo_nombre: 'Semestre II - 2026',
+        total_porcentual: 0.0,
+        total_vigesimal: 0.0,
+        modulos_evaluados: 0,
+        total_modulos: 5,
+        desglose_modulos: [
+          DetalleModuloEvaluacion(
+            modulo_id: 2,
+            nombre: 'Autoevaluación Académica',
+            evaluador_rol: 'Becario',
+            peso_porcentaje: 20,
+            puntaje: 0,
+            promedio_academico: 0,
+            contribucion_ponderada: 0,
+            estado: 'en_revision_administracion',
+            archivo_record_academico: 'https://pub-r2.dev/academicos/record.pdf',
+            archivo_historial_academico: 'https://pub-r2.dev/academicos/historial.pdf',
+          ),
+        ],
+      );
+
+      await probador.pumpWidget(
+        ProviderScope(
+          overrides: [
+            evaluacion_consolidada_proveedor.overrideWith(
+              (ref) async => Resultado.exitoso(modelo_sin_promedio),
+            ),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () =>
+                      DetalleEvaluacionModal.mostrarReceptorAcademico(context),
+                  child: const Text('Abrir Modal Académico'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await probador.tap(find.text('Abrir Modal Académico'));
+      await probador.pumpAndSettle();
+
+      final campo_promedio = probador.widget<TextField>(find.byType(TextField));
+      expect(campo_promedio.enabled, isTrue);
+      expect(find.text('Enviar Promedio y Confirmar'), findsOneWidget);
+      expect(find.text('Visualizar'), findsNWidgets(2));
+    });
+
+    testWidgets('Receptor Académico en estado observado muestra banner ámbar y desbloquea resubida y promedio', (
+      WidgetTester probador,
+    ) async {
+      probador.view.physicalSize = const Size(1080, 2400);
+      probador.view.devicePixelRatio = 1.0;
+      addTearDown(probador.view.resetPhysicalSize);
+      addTearDown(probador.view.resetDevicePixelRatio);
+
+      const modelo_observado = EvaluacionConsolidadaModelo(
+        becario_id: 2,
+        periodo_id: 2,
+        periodo_nombre: 'Semestre II - 2026',
+        total_porcentual: 0.0,
+        total_vigesimal: 0.0,
+        modulos_evaluados: 0,
+        total_modulos: 5,
+        desglose_modulos: [
+          DetalleModuloEvaluacion(
+            modulo_id: 2,
+            nombre: 'Autoevaluación Académica',
+            evaluador_rol: 'Becario',
+            peso_porcentaje: 20,
+            puntaje: 80,
+            promedio_academico: 80,
+            contribucion_ponderada: 16,
+            estado: 'observado',
+            observaciones: 'Récord borroso, vuelva a subir',
+            archivo_record_academico: 'https://pub-r2.dev/academicos/record.pdf',
+            archivo_historial_academico: 'https://pub-r2.dev/academicos/historial.pdf',
+          ),
+        ],
+      );
+
+      await probador.pumpWidget(
+        ProviderScope(
+          overrides: [
+            evaluacion_consolidada_proveedor.overrideWith(
+              (ref) async => Resultado.exitoso(modelo_observado),
+            ),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () =>
+                      DetalleEvaluacionModal.mostrarReceptorAcademico(context),
+                  child: const Text('Abrir Modal Observado'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await probador.tap(find.text('Abrir Modal Observado'));
+      await probador.pumpAndSettle();
+
+      expect(find.text('Evaluación observada por Administración'), findsOneWidget);
+      expect(find.text('Récord borroso, vuelva a subir'), findsOneWidget);
+      expect(find.text('Cambiar Récord'), findsOneWidget);
+      expect(find.text('Cambiar Historial'), findsOneWidget);
+      expect(find.text('Visualizar'), findsNWidgets(2));
+      expect(find.text('Reenviar Promedio y Documentos'), findsOneWidget);
+
+      final campo_promedio = probador.widget<TextField>(find.byType(TextField));
+      expect(campo_promedio.enabled, isTrue);
     });
   });
 }

@@ -87,5 +87,49 @@ void main() {
         'F03_Firmado_Sellado.pdf',
       );
     });
+
+    test('enviarPromedioAcademico registra promedio en POST /api/evaluaciones/receptor/academica', () async {
+      String? metodo_llamado;
+      String? ruta_llamada;
+      Map<String, dynamic>? cuerpo_enviado;
+
+      final cliente_mock = MockClient((solicitud) async {
+        metodo_llamado = solicitud.method;
+        ruta_llamada = solicitud.url.path;
+        cuerpo_enviado = jsonDecode(solicitud.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'id': 99,
+            'estado': 'en_revision_administracion',
+            'promedio_academico': 84.5,
+          }),
+          201,
+        );
+      });
+
+      final repo = EvaluacionesRepositorio(cliente: cliente_mock);
+      final resultado = await repo.enviarPromedioAcademico(
+        becario_id: 7,
+        periodo_id: 2,
+        promedio_academico: 84.5,
+        archivo_record_academico: 'https://pub-r2.dev/academicos/record.pdf',
+        archivo_historial_academico: 'https://pub-r2.dev/academicos/historial.pdf',
+      );
+
+      expect(resultado.exito, isTrue);
+      expect(metodo_llamado, 'POST');
+      expect(ruta_llamada, '/api/evaluaciones/receptor/academica');
+      expect(cuerpo_enviado?['becario_id'], 7);
+      expect(cuerpo_enviado?['periodo_id'], 2);
+      expect(cuerpo_enviado?['promedio_academico'], 84.5);
+      expect(
+        cuerpo_enviado?['archivo_record_academico'],
+        'https://pub-r2.dev/academicos/record.pdf',
+      );
+      expect(
+        cuerpo_enviado?['archivo_historial_academico'],
+        'https://pub-r2.dev/academicos/historial.pdf',
+      );
+    });
   });
 }

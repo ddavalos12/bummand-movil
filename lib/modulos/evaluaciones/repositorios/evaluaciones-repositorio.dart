@@ -441,6 +441,63 @@ class EvaluacionesRepositorio {
     }
   }
 
+  Future<Resultado<Map<String, dynamic>?>> enviarPromedioAcademico({
+    int? becario_id,
+    required int periodo_id,
+    required double promedio_academico,
+    String? archivo_record_academico,
+    String? archivo_historial_academico,
+    String? observaciones,
+  }) async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final id_real = await _resolverBecarioId(becario_id);
+      final cabeceras = await _cabeceras();
+      final ruta = '${ApiConstantes.RUTA_BASE}/api/evaluaciones/receptor/academica';
+
+      final cuerpo = <String, dynamic>{
+        'becario_id': id_real,
+        'periodo_id': periodo_id,
+        'promedio_academico': promedio_academico,
+        if (archivo_record_academico != null &&
+            archivo_record_academico.trim().isNotEmpty)
+          'archivo_record_academico': archivo_record_academico.trim(),
+        if (archivo_historial_academico != null &&
+            archivo_historial_academico.trim().isNotEmpty)
+          'archivo_historial_academico': archivo_historial_academico.trim(),
+        if (observaciones != null && observaciones.trim().isNotEmpty)
+          'observaciones': observaciones.trim(),
+      };
+
+      final respuesta = await cliente_http
+          .post(
+            Uri.parse(ruta),
+            headers: cabeceras,
+            body: jsonEncode(cuerpo),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+        try {
+          final decodificado = jsonDecode(respuesta.body);
+          if (decodificado is Map) {
+            return Resultado.exitoso(Map<String, dynamic>.from(decodificado));
+          }
+        } catch (_) {}
+        return Resultado.exitoso(null);
+      }
+
+      final error = ErrorBumand.desdeRespuesta(respuesta);
+      return Resultado.desdeErrorBumand(error);
+    } catch (e) {
+      return Resultado.fallido(
+        'Error de conexión al registrar el promedio académico: $e',
+      );
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
   Future<Resultado<List<TareaEscuelaLideresModelo>>> obtenerTareasEscuelaLideres({
     int? becario_id,
     int? periodo_id,

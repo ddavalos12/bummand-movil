@@ -646,6 +646,10 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
   String _periodo_nombre_activo = "Periodo Activo";
   String? _mensaje_error;
   String? _mensaje_exito;
+  double? _promedio_registrado_servidor;
+  String? _observacion_servidor;
+  bool _promedio_inicializado = false;
+  bool _enviando_promedio = false;
 
   final Map<int, Map<String, dynamic>> _docs_por_periodo = {};
 
@@ -711,6 +715,20 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         estado_mod.contains('aprob') ||
         estado_mod.contains('complet') ||
         estado_mod.contains('convalid');
+
+    final prom_remoto = mod_academico.promedio_academico ??
+        (mod_academico.puntaje > 0 ? mod_academico.puntaje : null);
+    if (prom_remoto != null && prom_remoto > 0) {
+      _promedio_registrado_servidor = prom_remoto;
+      if (!_promedio_inicializado && _promedio_ctrl.text.trim().isEmpty) {
+        _promedio_ctrl.text = prom_remoto.toStringAsFixed(2);
+        _promedio_inicializado = true;
+      }
+    }
+    final obs_remota = mod_academico.observaciones?.trim();
+    if (obs_remota != null && obs_remota.isNotEmpty) {
+      _observacion_servidor = obs_remota;
+    }
 
     final rec_meta = docs_map?['record_academico'] is Map
         ? Map<String, dynamic>.from(docs_map!['record_academico'] as Map)
@@ -921,6 +939,84 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     return _construirModalContenido(context, 'pendiente', null);
   }
 
+  Future<void> _confirmarYEnviarPromedio({
+    required int periodo_id_activo,
+    required bool es_observado_servidor,
+    required bool alguno_enviado,
+  }) async {
+    if (!alguno_enviado) {
+      const msg = "Debes subir primero tu Récord o Historial Académico.";
+      setState(() {
+        _mensaje_error = msg;
+        _mensaje_exito = null;
+      });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
+      return;
+    }
+
+    final texto_promedio = _promedio_ctrl.text.trim().replaceAll(',', '.');
+    final promedio_ingresado = double.tryParse(texto_promedio);
+    if (promedio_ingresado == null ||
+        promedio_ingresado <= 0 ||
+        promedio_ingresado > 100) {
+      const msg =
+          "Ingresa un Promedio Semestral Autodeclarado válido entre 1 y 100.";
+      setState(() {
+        _mensaje_error = msg;
+        _mensaje_exito = null;
+      });
+      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
+      return;
+    }
+
+    setState(() {
+      _enviando_promedio = true;
+      _mensaje_error = null;
+      _mensaje_exito = null;
+    });
+
+    final contenedor = _obtenerContenedorRiverpod(context);
+    final usuario = contenedor?.read(autenticacion_proveedor).usuario;
+    final becario_id = usuario?.becario_id ?? usuario?.id;
+
+    final resultado = await _repositorio.enviarPromedioAcademico(
+      becario_id: becario_id,
+      periodo_id: periodo_id_activo,
+      promedio_academico: promedio_ingresado,
+      archivo_record_academico: _docActual["record_url"]?.toString(),
+      archivo_historial_academico: _docActual["historial_url"]?.toString(),
+    );
+
+    if (!mounted) return;
+
+    if (!resultado.exito) {
+      final msg_error =
+          resultado.error ?? "No se pudo registrar tu promedio académico.";
+      setState(() {
+        _enviando_promedio = false;
+        _mensaje_error = msg_error;
+        _mensaje_exito = null;
+      });
+      mostrarAvisoSobreModal(context, mensaje: msg_error, es_error: true);
+      return;
+    }
+
+    setState(() {
+      _enviando_promedio = false;
+      _promedio_registrado_servidor = promedio_ingresado;
+    });
+
+    contenedor?.invalidate(evaluacion_consolidada_proveedor);
+    Navigator.of(context).pop();
+    mostrarAvisoSobreModal(
+      context,
+      mensaje: es_observado_servidor
+          ? "✓ Corrección y promedio (${promedio_ingresado.toStringAsFixed(2)} pts) reenviados a Administración."
+          : "✓ Promedio semestral (${promedio_ingresado.toStringAsFixed(2)} pts) y documentación enviados a Administración.",
+      duracion: const Duration(seconds: 3),
+    );
+  }
+
   Widget _construirModalContenido(
     BuildContext context,
     String estado_servidor,
@@ -942,12 +1038,18 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     final tiene_historial_remoto = _docActual['historial_remoto'] == true;
     final ambos_cargados_servidor =
         tiene_record_remoto && tiene_historial_remoto;
+    final promedio_registrado = _promedio_registrado_servidor ?? 0.0;
+    final falta_promedio = !es_finalizado_servidor && promedio_registrado <= 0;
     final ya_enviado_completo =
         es_finalizado_servidor ||
         (!es_observado_servidor &&
+            !falta_promedio &&
             estado_servidor != 'pendiente' &&
             estado_servidor != 'borrador' &&
             ambos_cargados_servidor);
+    final puede_editar_promedio =
+        !es_finalizado_servidor &&
+        (es_observado_servidor || falta_promedio || !ya_enviado_completo);
     final puede_subir_record =
         !es_finalizado_servidor &&
         (es_observado_servidor || !tiene_record_remoto);
@@ -1047,6 +1149,55 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 mensaje: _mensaje_exito!,
                 es_error: false,
                 al_cerrar: () => setState(() => _mensaje_exito = null),
+              ),
+            ],
+            if (es_observado_servidor) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFF59E0B)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: Color(0xFFD97706),
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            "Evaluación observada por Administración",
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF92400E),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            (_observacion_servidor != null &&
+                                    _observacion_servidor!.isNotEmpty)
+                                ? _observacion_servidor!
+                                : "Administración solicitó corregir tus documentos académicos o tu promedio semestral. Puedes volver a subirlos y reenviar.",
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFFB45309),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
             const SizedBox(height: 12),
@@ -1216,7 +1367,6 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             ),
             const SizedBox(height: 16),
 
-            // Promedio Semestral Autodeclarado
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1231,7 +1381,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 const SizedBox(height: 6),
                 TextField(
                   controller: _promedio_ctrl,
-                  enabled: !ya_enviado_completo,
+                  enabled: puede_editar_promedio && !_enviando_promedio,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     hintText: "Ej. 82.50",
@@ -1247,7 +1397,39 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+
+            if (falta_promedio && ambos_cargados_servidor && !es_observado_servidor) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.edit_note_rounded,
+                      size: 20,
+                      color: Color(0xFFD97706),
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "Documentos cargados. Falta declarar tu Promedio Semestral Autodeclarado para completar el envío a Administración.",
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             if (ya_enviado_completo) ...[
               Container(
@@ -1296,47 +1478,30 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
                     estado_rec.contains("aprob") ||
                     estado_his.contains("aprob");
 
-                void confirmarEnvio() {
-                  if (ya_enviado_completo) return;
-                  if (!alguno_enviado) {
-                    const msg = "Debes subir primero tu Récord o Historial Académico.";
-                    setState(() {
-                      _mensaje_error = msg;
-                      _mensaje_exito = null;
-                    });
-                    mostrarAvisoSobreModal(
-                      context,
-                      mensaje: msg,
-                      es_error: true,
-                    );
-                    return;
-                  }
-                  _obtenerContenedorRiverpod(context)?.invalidate(
-                    evaluacion_consolidada_proveedor,
-                  );
-                  Navigator.of(context).pop();
-                  mostrarAvisoSobreModal(
-                    context,
-                    mensaje:
-                        "✓ Documentación académica enviada para revisión por Administración.",
-                    duracion: const Duration(seconds: 3),
-                  );
-                }
+                final texto_accion_pendiente = _enviando_promedio
+                    ? "Enviando promedio..."
+                    : (es_observado_servidor
+                          ? "Reenviar Promedio y Documentos"
+                          : "Enviar Promedio y Confirmar");
 
                 return BotonesAccionEvaluacion(
                   expandir: true,
                   mostrar_revisar: false,
+                  cargando: _enviando_promedio,
                   estado: (ambos_aprobados || ya_enviado_completo)
                       ? EstadoAccionEvaluacion.completado
                       : EstadoAccionEvaluacion.pendiente,
-                  texto_pendiente: alguno_enviado
-                      ? "Finalizar y Cerrar"
-                      : "Confirmar Envío",
+                  texto_pendiente: texto_accion_pendiente,
                   icono_pendiente: Icons.check_circle_outline,
-                  al_ejecutar_pendiente: confirmarEnvio,
+                  al_ejecutar_pendiente: (ya_enviado_completo || _enviando_promedio)
+                      ? null
+                      : () => _confirmarYEnviarPromedio(
+                            periodo_id_activo: periodo_id_activo,
+                            es_observado_servidor: es_observado_servidor,
+                            alguno_enviado: alguno_enviado,
+                          ),
                   texto_completado: ambos_aprobados ? "Aprobado" : "Enviado",
-                  al_hacer_clic_completado:
-                      ya_enviado_completo ? null : confirmarEnvio,
+                  al_hacer_clic_completado: null,
                 );
               },
             ),

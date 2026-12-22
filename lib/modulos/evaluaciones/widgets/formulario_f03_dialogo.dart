@@ -82,6 +82,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   bool _subiendo_firmado = false;
   bool _enviado_exitosamente = false;
   String? _estado_f03_remoto;
+  String? _observacion_f03_remota;
   Map<String, dynamic>? _documento_firmado;
 
   List<Map<String, dynamic>> _iglesias = [];
@@ -115,6 +116,13 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     setState(() {
       if (datos['estado'] != null && datos['estado'].toString().trim().isNotEmpty) {
         _estado_f03_remoto = datos['estado'].toString().trim().toLowerCase();
+      }
+      final obs_raw = datos['observaciones'] ??
+          (datos['evaluacion'] is Map
+              ? (datos['evaluacion'] as Map)['observaciones']
+              : null);
+      if (obs_raw != null && obs_raw.toString().trim().isNotEmpty) {
+        _observacion_f03_remota = obs_raw.toString().trim();
       }
       if (datos['documento_firmado'] is Map) {
         _documento_firmado =
@@ -666,19 +674,32 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   Widget build(BuildContext context) {
     final evaluacion_async = ref.watch(evaluacion_consolidada_proveedor);
     String estado_servidor = 'pendiente';
+    String? observacion_servidor;
     final datos_consolidados = evaluacion_async.asData?.value.datos;
     if (datos_consolidados != null) {
       for (final mod in datos_consolidados.desglose_modulos) {
-        if (mod.modulo_id == 1 && mod.estado.trim().isNotEmpty) {
-          estado_servidor = mod.estado.trim().toLowerCase();
+        if (mod.modulo_id == 1) {
+          if (mod.estado.trim().isNotEmpty) {
+            estado_servidor = mod.estado.trim().toLowerCase();
+          }
+          if (mod.observaciones != null && mod.observaciones!.trim().isNotEmpty) {
+            observacion_servidor = mod.observaciones!.trim();
+          }
           break;
         }
       }
     }
     final estado_efectivo = _estado_f03_remoto ?? estado_servidor;
+    final es_observado = estado_efectivo.contains('observ');
+    final observacion_efectiva =
+        (_observacion_f03_remota != null && _observacion_f03_remota!.isNotEmpty)
+            ? _observacion_f03_remota!
+            : (observacion_servidor ?? '');
     final ya_enviado =
         _enviado_exitosamente ||
-        (estado_efectivo != 'pendiente' && estado_efectivo != 'borrador');
+        (!es_observado &&
+            estado_efectivo != 'pendiente' &&
+            estado_efectivo != 'borrador');
     final esta_convalidado =
         estado_efectivo == 'completado' ||
         estado_efectivo == 'completada' ||
@@ -777,6 +798,55 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                 mensaje: _mensaje_exito!,
                 es_error: false,
                 al_cerrar: () => setState(() => _mensaje_exito = null),
+              ),
+            ),
+          if (es_observado && !_enviado_exitosamente)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFF59E0B)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: Color(0xFFD97706),
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            "Formulario F-03 observado por Administración",
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF92400E),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            observacion_efectiva.isNotEmpty
+                                ? observacion_efectiva
+                                : "Administración solicitó corregir los datos o volver a subir el documento F-03 firmado y sellado.",
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFFB45309),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           Expanded(
@@ -1106,7 +1176,9 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                         : EstadoAccionEvaluacion.pendiente,
                     texto_pendiente: _enviando
                         ? "Registrando recepción..."
-                        : "Enviar Formulario a Recepción",
+                        : (es_observado
+                              ? "Reenviar Formulario F-03 Corregido"
+                              : "Enviar Formulario a Recepción"),
                     icono_pendiente: Icons.send_rounded,
                     al_ejecutar_pendiente: ya_enviado ? null : _enviarRecepcion,
                     texto_completado: "Enviado",
