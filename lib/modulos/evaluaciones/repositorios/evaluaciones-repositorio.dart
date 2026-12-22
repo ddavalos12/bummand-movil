@@ -667,6 +667,132 @@ class EvaluacionesRepositorio {
     }
   }
 
+  Future<Resultado<Map<String, dynamic>>> obtenerFormularioF03Becario({
+    int? becario_id,
+  }) async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final id_real = await _resolverBecarioId(becario_id);
+      final cabeceras = await _cabeceras();
+      final ruta = '${ApiConstantes.RUTA_BASE}/api/evaluaciones/f03/becario/$id_real';
+
+      final respuesta = await cliente_http
+          .get(Uri.parse(ruta), headers: cabeceras)
+          .timeout(const Duration(seconds: 10));
+
+      if (respuesta.statusCode == 200) {
+        final datos = jsonDecode(respuesta.body);
+        if (datos is Map<String, dynamic>) {
+          return Resultado.exitoso(datos);
+        }
+        if (datos is Map) {
+          return Resultado.exitoso(Map<String, dynamic>.from(datos));
+        }
+      }
+      return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(respuesta));
+    } catch (_) {
+      return Resultado.desdeErrorBumand(
+        ErrorBumand.conexionOffline(
+          ruta: '/api/evaluaciones/f03/becario',
+          metodo: 'GET',
+        ),
+      );
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
+  Future<Resultado<List<int>>> exportarPdfF03({
+    required Map<String, dynamic> cuerpo,
+    int? becario_id,
+  }) async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final cabeceras = await _cabeceras();
+      final ruta_post = '${ApiConstantes.RUTA_BASE}/api/pdf/evaluacion-f03';
+
+      var respuesta = await cliente_http
+          .post(
+            Uri.parse(ruta_post),
+            headers: cabeceras,
+            body: jsonEncode(cuerpo),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (respuesta.statusCode == 404) {
+        final id_real = await _resolverBecarioId(becario_id);
+        final ruta_get = '${ApiConstantes.RUTA_BASE}/api/pdf/evaluacion/$id_real';
+        respuesta = await cliente_http
+            .get(Uri.parse(ruta_get), headers: cabeceras)
+            .timeout(const Duration(seconds: 30));
+      }
+
+      if (respuesta.statusCode == 200 && respuesta.bodyBytes.length >= 5) {
+        final cabecera = String.fromCharCodes(respuesta.bodyBytes.take(5));
+        if (cabecera == '%PDF-') {
+          return Resultado.exitoso(respuesta.bodyBytes);
+        }
+      }
+
+      final error = ErrorBumand.desdeRespuesta(respuesta);
+      return Resultado.desdeErrorBumand(error);
+    } catch (e) {
+      return Resultado.fallido('No se pudo generar el PDF del Formulario F-03: $e');
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
+  Future<Resultado<Map<String, dynamic>>> subirDocumentoFirmadoF03({
+    int? becario_id,
+    int? periodo_id,
+    required List<int> bytes,
+    required String nombre_archivo,
+  }) async {
+    try {
+      final token = await _obtenerToken();
+      final ruta =
+          '${ApiConstantes.RUTA_BASE}/api/evaluaciones/f03/subir-documento-firmado';
+
+      final peticion = http.MultipartRequest('POST', Uri.parse(ruta));
+      if (token != null) {
+        peticion.headers['Authorization'] = 'Bearer $token';
+      }
+      if (becario_id != null && becario_id > 0) {
+        peticion.fields['becario_id'] = becario_id.toString();
+      }
+      if (periodo_id != null && periodo_id > 0) {
+        peticion.fields['periodo_id'] = periodo_id.toString();
+      }
+
+      peticion.files.add(
+        http.MultipartFile.fromBytes(
+          'archivo',
+          bytes,
+          filename: nombre_archivo,
+        ),
+      );
+
+      final respuesta_stream = await peticion.send().timeout(const Duration(seconds: 25));
+      final respuesta = await http.Response.fromStream(respuesta_stream);
+
+      if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+        final datos = jsonDecode(respuesta.body);
+        if (datos is Map) {
+          return Resultado.exitoso(Map<String, dynamic>.from(datos));
+        }
+        return Resultado.exitoso({'exito': true});
+      }
+
+      final error = ErrorBumand.desdeRespuesta(respuesta);
+      return Resultado.desdeErrorBumand(error);
+    } catch (e) {
+      return Resultado.fallido(
+        'Error de conexión al subir el formulario F-03 firmado: $e',
+      );
+    }
+  }
+
   Future<Resultado<List<Map<String, dynamic>>>> obtenerIglesias() async {
     final cliente_http = _obtenerCliente();
     try {

@@ -73,7 +73,13 @@ class _EvaluacionesPantallaState extends ConsumerState<EvaluacionesPantalla> {
 
     switch (numero) {
       case 1:
-        FormularioF03Dialogo.mostrar(context);
+        FormularioF03Dialogo.mostrar(
+          context,
+          nombre_becario: auth.usuario?.nombre.isNotEmpty == true
+              ? auth.usuario!.nombre
+              : "Becario",
+          becario_id: auth.usuario?.becario_id ?? auth.usuario?.id,
+        );
         break;
       case 2:
         _refrescarNotificaciones();

@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,7 +76,11 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   bool _declara_veridico = false;
   String? _mensaje_error;
   bool _enviando = false;
+  bool _exportando_pdf = false;
+  bool _subiendo_firmado = false;
   bool _enviado_exitosamente = false;
+  String? _estado_f03_remoto;
+  Map<String, dynamic>? _documento_firmado;
 
   List<Map<String, dynamic>> _iglesias = [];
   bool _cargando_iglesias = false;
@@ -82,9 +88,126 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   @override
   void initState() {
     super.initState();
-    _becario_nombre_ctrl =
-        TextEditingController(text: widget.nombre_becario);
+    final usuario = ref.read(autenticacion_proveedor).usuario;
+    final nombre_inicial =
+        (widget.nombre_becario.isNotEmpty && widget.nombre_becario != "Becario")
+            ? widget.nombre_becario
+            : (usuario?.nombre.isNotEmpty == true ? usuario!.nombre : "Becario");
+    _becario_nombre_ctrl = TextEditingController(text: nombre_inicial);
     _cargarIglesias();
+    _cargarEstadoYDocumentoF03();
+  }
+
+  Future<void> _cargarEstadoYDocumentoF03() async {
+    final usuario = ref.read(autenticacion_proveedor).usuario;
+    final id_consulta = widget.becario_id ?? usuario?.becario_id ?? usuario?.id;
+    final repo = EvaluacionesRepositorio();
+    final res = await repo.obtenerFormularioF03Becario(becario_id: id_consulta);
+    if (!mounted || !res.exito || res.datos == null) return;
+
+    final datos = res.datos!;
+    final campos = datos['campos_formulario'] is Map
+        ? Map<String, dynamic>.from(datos['campos_formulario'] as Map)
+        : <String, dynamic>{};
+
+    setState(() {
+      if (datos['estado'] != null && datos['estado'].toString().trim().isNotEmpty) {
+        _estado_f03_remoto = datos['estado'].toString().trim().toLowerCase();
+      }
+      if (datos['documento_firmado'] is Map) {
+        _documento_firmado =
+            Map<String, dynamic>.from(datos['documento_firmado'] as Map);
+      } else if (datos['archivo_pdf'] != null &&
+          datos['archivo_pdf'].toString().trim().isNotEmpty) {
+        final url = datos['archivo_pdf'].toString().trim();
+        _documento_firmado = {
+          'url': url,
+          'nombre': url.split('/').last,
+        };
+      }
+
+      if (datos['pastor_nombre'] != null && _pastor_nombre_ctrl.text.isEmpty) {
+        _pastor_nombre_ctrl.text = datos['pastor_nombre'].toString();
+      }
+      if (datos['pastor_correo'] != null && _pastor_correo_ctrl.text.isEmpty) {
+        _pastor_correo_ctrl.text = datos['pastor_correo'].toString();
+      }
+      if (datos['pastor_celular'] != null && _pastor_celular_ctrl.text.isEmpty) {
+        _pastor_celular_ctrl.text = datos['pastor_celular'].toString();
+      }
+      if (datos['iglesia_nombre'] != null && _iglesia_nombre_ctrl.text.isEmpty) {
+        _iglesia_nombre_ctrl.text = datos['iglesia_nombre'].toString();
+      }
+      if (datos['iglesia_direccion'] != null && _iglesia_dir_ctrl.text.isEmpty) {
+        _iglesia_dir_ctrl.text = datos['iglesia_direccion'].toString();
+      }
+
+      if (campos['lider_nombre'] != null && _lider_nombre_ctrl.text.isEmpty) {
+        _lider_nombre_ctrl.text = campos['lider_nombre'].toString();
+      }
+      if (campos['lider_cargo'] != null && _lider_cargo_ctrl.text.isEmpty) {
+        _lider_cargo_ctrl.text = campos['lider_cargo'].toString();
+      }
+      final frec = campos['frecuencia_asistencia'] ?? campos['frecuencia'];
+      if (frec != null && frec.toString().isNotEmpty) {
+        _frecuencia = frec.toString();
+      }
+      final comp = campos['demuestra_compromiso'] ?? campos['compromiso'];
+      if (comp != null && comp.toString().isNotEmpty) {
+        _compromiso = comp.toString();
+      }
+      final ocupa = campos['ocupa_cargo'] ?? campos['cargo_iglesia'];
+      if (ocupa != null && ocupa.toString().isNotEmpty) {
+        _cargo_iglesia = ocupa.toString();
+      }
+      final cargo_det = campos['cargo_2025'] ?? campos['cargo_actual'];
+      if (cargo_det != null && _cargo_2025_ctrl.text.isEmpty) {
+        _cargo_2025_ctrl.text = cargo_det.toString();
+      }
+      final cump = campos['cumplimiento_cargos'] ?? campos['cumplimiento'];
+      if (cump != null && cump.toString().isNotEmpty) {
+        _cumplimiento = cump.toString();
+      }
+      if (campos['conviccion_llamado'] != null && _conviccion_ctrl.text.isEmpty) {
+        _conviccion_ctrl.text = campos['conviccion_llamado'].toString();
+      }
+      if (campos['ejemplo_congregacion'] != null && _ejemplo_ctrl.text.isEmpty) {
+        _ejemplo_ctrl.text = campos['ejemplo_congregacion'].toString();
+      }
+      if (campos['compromiso_capacitaciones'] != null &&
+          _capacitaciones_ctrl.text.isEmpty) {
+        _capacitaciones_ctrl.text = campos['compromiso_capacitaciones'].toString();
+      }
+      if (campos['testimonio_cristiano'] != null && _testimonio_ctrl.text.isEmpty) {
+        _testimonio_ctrl.text = campos['testimonio_cristiano'].toString();
+      }
+      if (campos['relacion_miembros'] != null && _relacion_ctrl.text.isEmpty) {
+        _relacion_ctrl.text = campos['relacion_miembros'].toString();
+      }
+      if (campos['desarrollo_nuevos_lideres'] != null &&
+          _nuevos_lideres_ctrl.text.isEmpty) {
+        _nuevos_lideres_ctrl.text = campos['desarrollo_nuevos_lideres'].toString();
+      }
+      if (campos['fortalezas'] != null && _fortalezas_ctrl.text.isEmpty) {
+        _fortalezas_ctrl.text = campos['fortalezas'].toString();
+      }
+      if (campos['debilidades'] != null && _debilidades_ctrl.text.isEmpty) {
+        _debilidades_ctrl.text = campos['debilidades'].toString();
+      }
+      if (campos['opinion_general'] != null && _opinion_ctrl.text.isEmpty) {
+        _opinion_ctrl.text = campos['opinion_general'].toString();
+      }
+      if (campos['declara_nombre'] != null && _declara_nombre_ctrl.text.isEmpty) {
+        _declara_nombre_ctrl.text = campos['declara_nombre'].toString();
+      }
+      final ci_dec = campos['declara_ci'] ?? campos['declaracion_ci'];
+      if (ci_dec != null && _declara_ci_ctrl.text.isEmpty) {
+        _declara_ci_ctrl.text = ci_dec.toString();
+      }
+      if (campos['declara_conforme'] == true || campos['declara_aceptada'] == true) {
+        _declara_veridico = true;
+      }
+    });
   }
 
   Future<void> _cargarIglesias() async {
@@ -172,7 +295,10 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     final usuario = auth.usuario;
     final preferencias = await SharedPreferences.getInstance();
     final id_becario_nullable =
-        widget.becario_id ?? usuario?.id ?? preferencias.getInt('usuario_id');
+        widget.becario_id ??
+        usuario?.becario_id ??
+        usuario?.id ??
+        preferencias.getInt('usuario_id');
     if (id_becario_nullable == null || id_becario_nullable <= 0) {
       if (mounted) {
         setState(() => _enviando = false);
@@ -186,52 +312,19 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       return;
     }
     final int id_becario_real = id_becario_nullable;
-    final String nombre_becario_real = usuario?.nombre.isNotEmpty == true
-        ? usuario!.nombre
-        : widget.nombre_becario;
+    final String nombre_becario_real = _becario_nombre_ctrl.text.trim().isNotEmpty
+        ? _becario_nombre_ctrl.text.trim()
+        : (usuario?.nombre.isNotEmpty == true
+              ? usuario!.nombre
+              : widget.nombre_becario);
     final String? ci_becario_real =
         usuario?.ci ?? preferencias.getString('usuario_ci');
 
-    final cuerpo = {
-      "becario_id": id_becario_real,
-      "becario_nombre": nombre_becario_real,
-      if (ci_becario_real != null && ci_becario_real.isNotEmpty)
-        "becario_ci": ci_becario_real,
-      "pastor_nombre": _pastor_nombre_ctrl.text.trim(),
-      "pastor_correo": _pastor_correo_ctrl.text.trim(),
-      "pastor_celular": _pastor_celular_ctrl.text.trim(),
-      "iglesia_nombre": _iglesia_nombre_ctrl.text.trim(),
-      "iglesia_direccion": _iglesia_dir_ctrl.text.trim(),
-      "campos_formulario": {
-        "periodo": "Periodo Activo",
-        "frecuencia": _frecuencia,
-        "compromiso": _compromiso,
-        "cargo_iglesia": _cargo_iglesia,
-        "cumplimiento": _cumplimiento,
-        "opinion_general": _opinion_ctrl.text.trim(),
-        "declaracion_ci": _declara_ci_ctrl.text.trim(),
-        "fecha_recepcion": DateTime.now().toIso8601String(),
-        "lider_nombre": _lider_nombre_ctrl.text.trim(),
-        "lider_cargo": _lider_cargo_ctrl.text.trim(),
-        "frecuencia_asistencia": _frecuencia,
-        "demuestra_compromiso": _compromiso,
-        "ocupa_cargo": _cargo_iglesia,
-        "cargo_2025": _cargo_2025_ctrl.text.trim(),
-        "cumplimiento_cargos": _cumplimiento,
-        "conviccion_llamado": _conviccion_ctrl.text.trim(),
-        "ejemplo_congregacion": _ejemplo_ctrl.text.trim(),
-        "compromiso_capacitaciones": _capacitaciones_ctrl.text.trim(),
-        "testimonio_cristiano": _testimonio_ctrl.text.trim(),
-        "relacion_miembros": _relacion_ctrl.text.trim(),
-        "desarrollo_nuevos_lideres": _nuevos_lideres_ctrl.text.trim(),
-        "fortalezas": _fortalezas_ctrl.text.trim(),
-        "debilidades": _debilidades_ctrl.text.trim(),
-        "declara_nombre": _declara_nombre_ctrl.text.trim(),
-        "declara_ci": _declara_ci_ctrl.text.trim(),
-        "declara_conforme": _declara_veridico,
-      },
-      "observaciones": _opinion_ctrl.text.trim(),
-    };
+    final cuerpo = _construirCuerpoFormulario(
+      id_becario_real: id_becario_real,
+      nombre_becario_real: nombre_becario_real,
+      ci_becario_real: ci_becario_real,
+    );
 
     try {
       final token = preferencias.getString('token');
@@ -320,87 +413,157 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     );
   }
 
-  Future<void> _exportarPdf() async {
-    if (_pastor_nombre_ctrl.text.trim().isEmpty ||
-        _pastor_correo_ctrl.text.trim().isEmpty) {
-      setState(() {
-        _mensaje_error =
-            "Completa el nombre y correo del pastor antes de exportar.";
-      });
-      return;
-    }
+  Map<String, dynamic> _construirCuerpoFormulario({
+    required int id_becario_real,
+    required String nombre_becario_real,
+    String? ci_becario_real,
+  }) {
+    return {
+      "becario_id": id_becario_real,
+      "becario_nombre": nombre_becario_real,
+      if (ci_becario_real != null && ci_becario_real.isNotEmpty)
+        "becario_ci": ci_becario_real,
+      "pastor_nombre": _pastor_nombre_ctrl.text.trim(),
+      "pastor_correo": _pastor_correo_ctrl.text.trim(),
+      "pastor_celular": _pastor_celular_ctrl.text.trim(),
+      "iglesia_nombre": _iglesia_nombre_ctrl.text.trim(),
+      "iglesia_direccion": _iglesia_dir_ctrl.text.trim(),
+      "lider_nombre": _lider_nombre_ctrl.text.trim(),
+      "lider_cargo": _lider_cargo_ctrl.text.trim(),
+      "declara_nombre": _declara_nombre_ctrl.text.trim().isNotEmpty
+          ? _declara_nombre_ctrl.text.trim()
+          : _pastor_nombre_ctrl.text.trim(),
+      "declara_ci": _declara_ci_ctrl.text.trim(),
+      "declara_conforme": _declara_veridico,
+      "estado": "en_revision",
+      "convalidado": false,
+      "campos_formulario": {
+        "periodo": "Periodo Activo",
+        "frecuencia": _frecuencia,
+        "compromiso": _compromiso,
+        "cargo_iglesia": _cargo_iglesia,
+        "cumplimiento": _cumplimiento,
+        "opinion_general": _opinion_ctrl.text.trim(),
+        "declaracion_ci": _declara_ci_ctrl.text.trim(),
+        "fecha_recepcion": DateTime.now().toIso8601String(),
+        "lider_nombre": _lider_nombre_ctrl.text.trim(),
+        "lider_cargo": _lider_cargo_ctrl.text.trim(),
+        "frecuencia_asistencia": _frecuencia,
+        "demuestra_compromiso": _compromiso,
+        "ocupa_cargo": _cargo_iglesia,
+        "cargo_2025": _cargo_2025_ctrl.text.trim(),
+        "cumplimiento_cargos": _cumplimiento,
+        "conviccion_llamado": _conviccion_ctrl.text.trim(),
+        "ejemplo_congregacion": _ejemplo_ctrl.text.trim(),
+        "compromiso_capacitaciones": _capacitaciones_ctrl.text.trim(),
+        "testimonio_cristiano": _testimonio_ctrl.text.trim(),
+        "relacion_miembros": _relacion_ctrl.text.trim(),
+        "desarrollo_nuevos_lideres": _nuevos_lideres_ctrl.text.trim(),
+        "fortalezas": _fortalezas_ctrl.text.trim(),
+        "debilidades": _debilidades_ctrl.text.trim(),
+        "declara_nombre": _declara_nombre_ctrl.text.trim().isNotEmpty
+            ? _declara_nombre_ctrl.text.trim()
+            : _pastor_nombre_ctrl.text.trim(),
+        "declara_ci": _declara_ci_ctrl.text.trim(),
+        "declara_conforme": _declara_veridico,
+      },
+      "observaciones": _opinion_ctrl.text.trim(),
+    };
+  }
 
-    if (!_declara_veridico) {
+  Future<void> _exportarPdf() async {
+    if (_pastor_nombre_ctrl.text.trim().isEmpty) {
       setState(() {
         _mensaje_error =
-            "Debes marcar la casilla de declaración jurada de veracidad.";
+            "Completa el nombre del pastor antes de exportar el PDF.";
       });
       return;
     }
 
     setState(() {
       _mensaje_error = null;
-      _enviando = true;
+      _exportando_pdf = true;
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text("Generando informe oficial F-03 en PDF..."),
+        content: Text("Generando copia oficial del Formulario F-03 en PDF..."),
         backgroundColor: BumandColores.TURQUESA_DIACONIA,
         duration: Duration(seconds: 2),
       ),
     );
 
     try {
+      final auth = ref.read(autenticacion_proveedor);
+      final usuario = auth.usuario;
       final preferencias = await SharedPreferences.getInstance();
-      final token = preferencias.getString('token');
-      final id_becario = widget.becario_id ?? preferencias.getInt('usuario_id');
+      final id_becario =
+          widget.becario_id ??
+          usuario?.becario_id ??
+          usuario?.id ??
+          preferencias.getInt('usuario_id');
       if (id_becario == null || id_becario <= 0) {
-        throw Exception("Sesión no válida para descargar el PDF.");
+        throw Exception("Sesión no válida para exportar el PDF.");
       }
 
-      final url = Uri.parse('${ApiConstantes.RUTA_BASE}/api/pdf/evaluacion/$id_becario');
-      final cabeceras = {
-        if (token != null) "Authorization": "Bearer $token",
-      };
+      final nombre_becario_real = _becario_nombre_ctrl.text.trim().isNotEmpty
+          ? _becario_nombre_ctrl.text.trim()
+          : (usuario?.nombre.isNotEmpty == true
+                ? usuario!.nombre
+                : widget.nombre_becario);
+      final ci_becario_real =
+          usuario?.ci ?? preferencias.getString('usuario_ci');
 
-      final respuesta = await http
-          .get(url, headers: cabeceras)
-          .timeout(const Duration(seconds: 20));
+      final cuerpo = _construirCuerpoFormulario(
+        id_becario_real: id_becario,
+        nombre_becario_real: nombre_becario_real,
+        ci_becario_real: ci_becario_real,
+      );
 
-      if (respuesta.statusCode == 200 && respuesta.bodyBytes.isNotEmpty) {
-        final nombre_limpio = widget.nombre_becario.replaceAll(RegExp(r'\s+'), '_');
-        final nombre_archivo = "Formulario_F03_$nombre_limpio.pdf";
+      final repo = EvaluacionesRepositorio();
+      final resultado = await repo.exportarPdfF03(
+        cuerpo: cuerpo,
+        becario_id: id_becario,
+      );
 
-        final guardado = await descargarBytesPdf(respuesta.bodyBytes, nombre_archivo);
+      if (!resultado.exito || resultado.datos == null || resultado.datos!.isEmpty) {
+        throw Exception(
+          resultado.error ?? "No se pudo generar el documento PDF.",
+        );
+      }
 
-        if (!mounted) return;
-        setState(() => _enviando = false);
-        if (!guardado) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("No se pudo guardar el archivo PDF en el dispositivo."),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
-          return;
-        }
-        Navigator.of(context).pop();
+      final nombre_limpio = nombre_becario_real.replaceAll(RegExp(r'\s+'), '_');
+      final nombre_archivo = "Formulario_F03_$nombre_limpio.pdf";
+      final ruta_guardada = await guardarBytesPdfConRuta(
+        resultado.datos!,
+        nombre_archivo,
+      );
 
+      if (!mounted) return;
+      setState(() => _exportando_pdf = false);
+
+      if (ruta_guardada == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Archivo $nombre_archivo descargado exitosamente."),
-            backgroundColor: BumandColores.azulMarinoProfundo,
-            duration: const Duration(seconds: 4),
+          const SnackBar(
+            content: Text("No se pudo guardar el archivo PDF en el dispositivo."),
+            backgroundColor: Colors.redAccent,
           ),
         );
         return;
-      } else {
-        throw Exception("Código de estado ${respuesta.statusCode}");
       }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            "PDF guardado ($nombre_archivo). Imprímelo para firma y sello de tu iglesia y luego súbelo en la Sección IV.",
+          ),
+          backgroundColor: BumandColores.azulMarinoProfundo,
+          duration: const Duration(seconds: 5),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _enviando = false);
+      setState(() => _exportando_pdf = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text("Error al generar PDF: $e"),
@@ -408,7 +571,97 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
           duration: const Duration(seconds: 4),
         ),
       );
-      return;
+    }
+  }
+
+  Future<void> _subirDocumentoFirmado() async {
+    setState(() {
+      _mensaje_error = null;
+      _subiendo_firmado = true;
+    });
+
+    try {
+      final seleccion = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+      );
+
+      if (seleccion.isEmpty) {
+        if (mounted) setState(() => _subiendo_firmado = false);
+        return;
+      }
+
+      final archivo_elegido = seleccion.first;
+      final bytes = await archivo_elegido.readAsBytes();
+      if (bytes.isEmpty) {
+        throw Exception("No se pudo leer el archivo seleccionado.");
+      }
+
+      final auth = ref.read(autenticacion_proveedor);
+      final usuario = auth.usuario;
+      final id_becario = widget.becario_id ?? usuario?.becario_id ?? usuario?.id;
+
+      final repo = EvaluacionesRepositorio();
+      final resultado = await repo.subirDocumentoFirmadoF03(
+        becario_id: id_becario,
+        bytes: bytes,
+        nombre_archivo: archivo_elegido.name,
+      );
+
+      if (!mounted) return;
+
+      if (!resultado.exito) {
+        setState(() {
+          _subiendo_firmado = false;
+          _mensaje_error =
+              resultado.error ?? "No se pudo subir el formulario firmado.";
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              resultado.error ?? "No se pudo subir el formulario firmado.",
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+
+      final datos_resp = resultado.datos ?? <String, dynamic>{};
+      final doc_meta = datos_resp['documento_firmado'] is Map
+          ? Map<String, dynamic>.from(datos_resp['documento_firmado'] as Map)
+          : {
+              'url': datos_resp['archivo_pdf']?.toString() ?? '',
+              'nombre': archivo_elegido.name,
+            };
+
+      setState(() {
+        _subiendo_firmado = false;
+        _documento_firmado = doc_meta;
+      });
+      ref.invalidate(evaluacion_consolidada_proveedor);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            "✓ Formulario F-03 firmado y sellado (${archivo_elegido.name}) subido correctamente.",
+          ),
+          backgroundColor: BumandColores.azulMarinoProfundo,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _subiendo_firmado = false;
+        _mensaje_error = "Error al subir el documento firmado: $e";
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Error al subir archivo firmado: $e"),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
     }
   }
 
@@ -425,9 +678,15 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         }
       }
     }
+    final estado_efectivo = _estado_f03_remoto ?? estado_servidor;
     final ya_enviado =
         _enviado_exitosamente ||
-        (estado_servidor != 'pendiente' && estado_servidor != 'borrador');
+        (estado_efectivo != 'pendiente' && estado_efectivo != 'borrador');
+    final esta_convalidado =
+        estado_efectivo == 'completado' ||
+        estado_efectivo == 'completada' ||
+        estado_efectivo == 'aprobado' ||
+        estado_efectivo == 'aprobada';
 
     return Material(
       color: Colors.white,
@@ -665,6 +924,157 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
                   const SizedBox(height: 16),
 
+                  _construirTituloSeccion(
+                    "IV. Formulario firmado y sellado por la Iglesia",
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: BumandColores.fondo,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: BumandColores.azulCieloSuave.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "1. Llena el formulario y exporta la copia en PDF.\n2. Imprímelo para que tu pastor lo firme y selle en la iglesia.\n3. Sube aquí el documento firmado y sellado (PDF, JPG o PNG).",
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF475569),
+                            height: 1.4,
+                          ),
+                        ),
+                        if (_documento_firmado != null &&
+                            (_documento_firmado!['url']?.toString().isNotEmpty == true ||
+                                _documento_firmado!['nombre']?.toString().isNotEmpty == true)) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFF86EFAC)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.verified_rounded,
+                                  color: Color(0xFF047857),
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        "Documento firmado y sellado adjunto",
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF065F46),
+                                        ),
+                                      ),
+                                      Text(
+                                        _documento_firmado!['nombre']?.toString() ??
+                                            "Formulario_F03_Firmado.pdf",
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF047857),
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_documento_firmado!['url']?.toString().isNotEmpty == true)
+                                  IconButton(
+                                    tooltip: "Copiar enlace del archivo",
+                                    icon: const Icon(
+                                      Icons.copy_rounded,
+                                      size: 18,
+                                      color: Color(0xFF047857),
+                                    ),
+                                    onPressed: () async {
+                                      final url_raw =
+                                          _documento_firmado!['url'].toString();
+                                      final url_completa = url_raw.startsWith('http')
+                                          ? url_raw
+                                          : '${ApiConstantes.RUTA_BASE}$url_raw';
+                                      await Clipboard.setData(
+                                        ClipboardData(text: url_completa),
+                                      );
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            "Enlace del documento firmado copiado.",
+                                          ),
+                                          backgroundColor:
+                                              BumandColores.azulMarinoProfundo,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (!esta_convalidado) ...[
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: (_subiendo_firmado || _enviando)
+                                  ? null
+                                  : _subirDocumentoFirmado,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: BumandColores.azulMarinoProfundo,
+                                side: const BorderSide(
+                                  color: BumandColores.azulMarinoProfundo,
+                                  width: 1.2,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                minimumSize: const Size(double.infinity, 46),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                              icon: _subiendo_firmado
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.upload_file_rounded, size: 18),
+                              label: Text(
+                                _subiendo_firmado
+                                    ? "Subiendo documento firmado..."
+                                    : (_documento_firmado != null
+                                          ? "Reemplazar formulario firmado y sellado"
+                                          : "Subir formulario firmado y sellado (PDF / foto)"),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
                   BotonesAccionEvaluacion(
                     expandir: true,
                     mostrar_revisar: false,
@@ -684,7 +1094,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: _enviando ? null : _exportarPdf,
+                      onPressed: (_enviando || _exportando_pdf) ? null : _exportarPdf,
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
@@ -695,10 +1105,21 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      icon: const Icon(Icons.picture_as_pdf, size: 18),
-                      label: const Text(
-                        "Exportar copia en PDF",
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      icon: _exportando_pdf
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf, size: 18),
+                      label: Text(
+                        _exportando_pdf
+                            ? "Generando PDF F-03..."
+                            : "Exportar copia en PDF",
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),

@@ -15,6 +15,14 @@ Future<bool> descargarBytesPdf(List<int> bytes, String nombre_archivo) async {
   return true;
 }
 
+Future<String?> guardarBytesPdfConRuta(
+  List<int> bytes,
+  String nombre_archivo,
+) async {
+  final exito = await descargarBytesPdf(bytes, nombre_archivo);
+  return exito ? nombre_archivo : null;
+}
+
 Future<bool> abrirUrlEnNavegador(String url) async {
   html.window.open(url, '_blank');
   return true;
