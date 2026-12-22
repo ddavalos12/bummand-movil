@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +9,7 @@ import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../../../nucleo/constantes/api-constantes.dart';
 import '../../../nucleo/tema/colores.dart';
 import '../../../nucleo/utilidades/descargador_archivo.dart';
+import '../../../widgets-comunes/visor-archivo-estandar-modal.dart';
 import '../proveedores/evaluaciones-proveedor.dart';
 import '../repositorios/evaluaciones-repositorio.dart';
 import 'avisos-modal-evaluacion.dart';
@@ -1003,33 +1003,44 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                                     ],
                                   ),
                                 ),
-                                if (_documento_firmado!['url']?.toString().isNotEmpty == true)
-                                  IconButton(
-                                    tooltip: "Copiar enlace del archivo",
-                                    icon: const Icon(
-                                      Icons.copy_rounded,
-                                      size: 18,
-                                      color: Color(0xFF047857),
-                                    ),
-                                    onPressed: () async {
-                                      final url_raw =
-                                          _documento_firmado!['url'].toString();
-                                      final url_completa =
-                                          (url_raw.startsWith('http://') ||
-                                                  url_raw.startsWith('https://'))
-                                              ? url_raw
-                                              : '${ApiConstantes.RUTA_BASE}$url_raw';
-                                      await Clipboard.setData(
-                                        ClipboardData(text: url_completa),
-                                      );
-                                      if (!context.mounted) return;
-                                      mostrarAvisoSobreModal(
+                                if (_documento_firmado!['url']?.toString().trim().isNotEmpty == true)
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      VisorArchivoEstandarModal.mostrar(
                                         context,
-                                        mensaje:
-                                            "Enlace del documento firmado copiado.",
-                                        duracion: const Duration(seconds: 3),
+                                        url: _documento_firmado!['url'].toString(),
+                                        nombre_archivo:
+                                            _documento_firmado!['nombre']?.toString() ??
+                                                'Formulario_F03_Firmado.pdf',
+                                        titulo: 'Formulario F-03 Firmado',
+                                        subtitulo: 'Documento firmado y sellado',
                                       );
                                     },
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF047857),
+                                      backgroundColor: BumandColores.blancoPuro,
+                                      side: const BorderSide(color: Color(0xFF047857)),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.visibility_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Visualizar',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
                               ],
                             ),

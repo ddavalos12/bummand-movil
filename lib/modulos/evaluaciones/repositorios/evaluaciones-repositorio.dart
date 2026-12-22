@@ -396,7 +396,7 @@ class EvaluacionesRepositorio {
     }
   }
 
-  Future<Resultado<void>> subirDocumentoAcademico({
+  Future<Resultado<Map<String, dynamic>?>> subirDocumentoAcademico({
     required int periodo_id,
     required String tipo_documento,
     required List<int> bytes,
@@ -425,6 +425,12 @@ class EvaluacionesRepositorio {
       final respuesta = await http.Response.fromStream(respuesta_stream);
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+        try {
+          final decodificado = jsonDecode(respuesta.body);
+          if (decodificado is Map) {
+            return Resultado.exitoso(Map<String, dynamic>.from(decodificado));
+          }
+        } catch (_) {}
         return Resultado.exitoso(null);
       }
 

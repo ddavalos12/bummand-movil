@@ -4,13 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../nucleo/constantes/api-constantes.dart';
 import '../../../nucleo/tema/colores.dart';
 import '../../../nucleo/utilidades/descargador_archivo.dart';
+import '../../../widgets-comunes/visor-archivo-estandar-modal.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../../notificaciones/proveedores/notificaciones-proveedor.dart';
 import '../modelos/evaluacion-modelo.dart';
@@ -656,9 +656,11 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
       _docs_por_periodo[_periodo_seleccionado_id] ??= {
         "record_nombre": null,
         "record_tamano": null,
+        "record_url": null,
         "record_estado": "Pendiente de subida",
         "historial_nombre": null,
         "historial_tamano": null,
+        "historial_url": null,
         "historial_estado": "Pendiente de subida",
       };
 
@@ -715,16 +717,17 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         : null;
     final rec_url = mod_academico.archivo_record_academico ??
         rec_meta?['url']?.toString();
-    if (doc['record_nombre'] == null &&
-        rec_url != null &&
-        rec_url.trim().isNotEmpty) {
-      doc['record_nombre'] =
-          rec_meta?['nombre']?.toString().trim().isNotEmpty == true
-              ? rec_meta!['nombre'].toString().trim()
-              : _extraerNombreArchivoDesdeUrl(rec_url);
-      doc['record_tamano'] = rec_meta?['tamano']?.toString();
-      doc['record_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
-      doc['record_remoto'] = true;
+    if (rec_url != null && rec_url.trim().isNotEmpty) {
+      doc['record_url'] = rec_url.trim();
+      if (doc['record_nombre'] == null) {
+        doc['record_nombre'] =
+            rec_meta?['nombre']?.toString().trim().isNotEmpty == true
+                ? rec_meta!['nombre'].toString().trim()
+                : _extraerNombreArchivoDesdeUrl(rec_url);
+        doc['record_tamano'] = rec_meta?['tamano']?.toString();
+        doc['record_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
+        doc['record_remoto'] = true;
+      }
     }
 
     final his_meta = docs_map?['historial_academico'] is Map
@@ -732,16 +735,17 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         : null;
     final his_url = mod_academico.archivo_historial_academico ??
         his_meta?['url']?.toString();
-    if (doc['historial_nombre'] == null &&
-        his_url != null &&
-        his_url.trim().isNotEmpty) {
-      doc['historial_nombre'] =
-          his_meta?['nombre']?.toString().trim().isNotEmpty == true
-              ? his_meta!['nombre'].toString().trim()
-              : _extraerNombreArchivoDesdeUrl(his_url);
-      doc['historial_tamano'] = his_meta?['tamano']?.toString();
-      doc['historial_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
-      doc['historial_remoto'] = true;
+    if (his_url != null && his_url.trim().isNotEmpty) {
+      doc['historial_url'] = his_url.trim();
+      if (doc['historial_nombre'] == null) {
+        doc['historial_nombre'] =
+            his_meta?['nombre']?.toString().trim().isNotEmpty == true
+                ? his_meta!['nombre'].toString().trim()
+                : _extraerNombreArchivoDesdeUrl(his_url);
+        doc['historial_tamano'] = his_meta?['tamano']?.toString();
+        doc['historial_estado'] = es_aprobado ? "Aprobado ✓" : "Subido ✓";
+        doc['historial_remoto'] = true;
+      }
     }
   }
 
@@ -786,12 +790,24 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
         );
 
         if (!mounted) return;
+        final datos_subida = res.datos;
+        final clave_archivo = es_record
+            ? 'archivo_record_academico'
+            : 'archivo_historial_academico';
+        final url_subida = (datos_subida?['url'] ??
+                datos_subida?['archivo_url'] ??
+                datos_subida?[clave_archivo])
+            ?.toString()
+            .trim();
         setState(() {
           if (es_record) {
             _subiendo_record = false;
             if (res.exito) {
               _docActual["record_nombre"] = archivo.name;
               _docActual["record_tamano"] = tamano;
+              if (url_subida != null && url_subida.isNotEmpty) {
+                _docActual["record_url"] = url_subida;
+              }
               _docActual["record_estado"] = "Subido ✓";
               _docActual["record_remoto"] = true;
             }
@@ -800,6 +816,9 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             if (res.exito) {
               _docActual["historial_nombre"] = archivo.name;
               _docActual["historial_tamano"] = tamano;
+              if (url_subida != null && url_subida.isNotEmpty) {
+                _docActual["historial_url"] = url_subida;
+              }
               _docActual["historial_estado"] = "Subido ✓";
               _docActual["historial_remoto"] = true;
             }
@@ -860,11 +879,13 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
       if (es_record) {
         _docActual["record_nombre"] = null;
         _docActual["record_tamano"] = null;
+        _docActual["record_url"] = null;
         _docActual["record_estado"] = "Pendiente de subida";
         _docActual["record_remoto"] = false;
       } else {
         _docActual["historial_nombre"] = null;
         _docActual["historial_tamano"] = null;
+        _docActual["historial_url"] = null;
         _docActual["historial_estado"] = "Pendiente de subida";
         _docActual["historial_remoto"] = false;
       }
@@ -1152,6 +1173,15 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
               habilitado: puede_subir_record,
               alSubir: () => _subirDocumento(es_record: true),
               alEliminar: () => _eliminarDocumento(es_record: true),
+              alVisualizar: (_docActual["record_url"]?.toString().trim().isNotEmpty == true)
+                  ? () => VisorArchivoEstandarModal.mostrar(
+                        context,
+                        url: _docActual["record_url"].toString(),
+                        nombre_archivo: _docActual["record_nombre"] as String?,
+                        titulo: "Récord Académico",
+                        subtitulo: periodo_nombre,
+                      )
+                  : null,
               texto_boton: _docActual["record_nombre"] == null
                   ? "Subir Récord Académico"
                   : (puede_subir_record ? "Cambiar Récord" : "Récord Subido ✓"),
@@ -1171,6 +1201,15 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
               habilitado: puede_subir_historial,
               alSubir: () => _subirDocumento(es_record: false),
               alEliminar: () => _eliminarDocumento(es_record: false),
+              alVisualizar: (_docActual["historial_url"]?.toString().trim().isNotEmpty == true)
+                  ? () => VisorArchivoEstandarModal.mostrar(
+                        context,
+                        url: _docActual["historial_url"].toString(),
+                        nombre_archivo: _docActual["historial_nombre"] as String?,
+                        titulo: "Historial Académico",
+                        subtitulo: periodo_nombre,
+                      )
+                  : null,
               texto_boton: _docActual["historial_nombre"] == null
                   ? "Subir Historial Académico"
                   : (puede_subir_historial ? "Cambiar Historial" : "Historial Subido ✓"),
@@ -1321,6 +1360,7 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
     bool habilitado = true,
     required VoidCallback alSubir,
     required VoidCallback alEliminar,
+    VoidCallback? alVisualizar,
     required String texto_boton,
   }) {
     final estado_lower = estado.toLowerCase();
@@ -1458,46 +1498,73 @@ class _ReceptorAcademicoModalState extends State<_ReceptorAcademicoModal> {
             ),
             const SizedBox(height: 8),
           ],
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: (cargando || !habilitado) ? null : alSubir,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: nombre_archivo == null
-                    ? BumandColores.AZUL_DIACONIA
-                    : const Color(0xFFF1F5F9),
-                foregroundColor: nombre_archivo == null
-                    ? Colors.white
-                    : BumandColores.azulMarinoSecundario,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                minimumSize: const Size(0, 42),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(
-                    color: nombre_archivo == null
-                        ? Colors.transparent
-                        : const Color(0xFFCBD5E1),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: (cargando || !habilitado) ? null : alSubir,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: nombre_archivo == null
+                        ? BumandColores.AZUL_DIACONIA
+                        : const Color(0xFFF1F5F9),
+                    foregroundColor: nombre_archivo == null
+                        ? Colors.white
+                        : BumandColores.azulMarinoSecundario,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    minimumSize: const Size(0, 42),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: nombre_archivo == null
+                            ? Colors.transparent
+                            : const Color(0xFFCBD5E1),
+                      ),
+                    ),
+                  ),
+                  icon: cargando
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Icon(
+                          nombre_archivo == null
+                              ? Icons.cloud_upload_outlined
+                              : Icons.replay_outlined,
+                          size: 16,
+                        ),
+                  label: Text(
+                    cargando ? "Subiendo..." : texto_boton,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
-              icon: cargando
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : Icon(
-                      nombre_archivo == null
-                          ? Icons.cloud_upload_outlined
-                          : Icons.replay_outlined,
-                      size: 16,
+              if (alVisualizar != null) ...[
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: alVisualizar,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: BumandColores.azulMarinoProfundo,
+                    backgroundColor: BumandColores.blancoPuro,
+                    side: const BorderSide(
+                      color: BumandColores.azulMarinoProfundo,
                     ),
-              label: Text(
-                cargando ? "Subiendo..." : texto_boton,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-              ),
-            ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    minimumSize: const Size(0, 42),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: const Icon(Icons.visibility_outlined, size: 16),
+                  label: const Text(
+                    "Visualizar",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -2964,13 +3031,22 @@ class _ReceptorLideresClassroomModalState
     required String url_cruda,
     required bool es_pdf,
   }) {
+    if (es_pdf) {
+      final nombre_descarga = titulo.toLowerCase().endsWith('.pdf')
+          ? titulo
+          : '$titulo.pdf';
+      VisorArchivoEstandarModal.mostrar(
+        context,
+        url: url_cruda,
+        nombre_archivo: nombre_descarga,
+        titulo: 'Material PDF de Lectura',
+        subtitulo: titulo,
+      );
+      return;
+    }
+
     final url_completa = _resolverUrlRecurso(url_cruda);
-    final nombre_descarga = titulo.toLowerCase().endsWith('.pdf')
-        ? titulo
-        : '$titulo.pdf';
     String? estado_descarga;
-    bool es_error_descarga = false;
-    bool descargando = false;
 
     showDialog<void>(
       context: context,
@@ -2980,17 +3056,17 @@ class _ReceptorLideresClassroomModalState
           contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
           actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: Row(
+          title: const Row(
             children: [
               Icon(
-                es_pdf ? Icons.picture_as_pdf_rounded : Icons.link_rounded,
-                color: es_pdf ? const Color(0xFFDC2626) : BumandColores.AZUL_DIACONIA,
+                Icons.link_rounded,
+                color: BumandColores.AZUL_DIACONIA,
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  es_pdf ? "Material PDF de Lectura" : "Enlace de Lectura",
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  "Enlace de Lectura",
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
@@ -3032,23 +3108,15 @@ class _ReceptorLideresClassroomModalState
                     width: double.infinity,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: es_error_descarga
-                          ? const Color(0xFFFEF2F2)
-                          : const Color(0xFFECFDF5),
+                      color: const Color(0xFFECFDF5),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: es_error_descarga
-                            ? const Color(0xFFFCA5A5)
-                            : const Color(0xFF86EFAC),
-                      ),
+                      border: Border.all(color: const Color(0xFF86EFAC)),
                     ),
                     child: Text(
                       estado_descarga!,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 11.5,
-                        color: es_error_descarga
-                            ? const Color(0xFF991B1B)
-                            : const Color(0xFF15803D),
+                        color: Color(0xFF15803D),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -3069,69 +3137,12 @@ class _ReceptorLideresClassroomModalState
                         await Clipboard.setData(ClipboardData(text: url_completa));
                         if (!ctx.mounted) return;
                         setStateModal(() {
-                          es_error_descarga = false;
                           estado_descarga = "✓ URL copiada al portapapeles.";
                         });
                       },
                       icon: const Icon(Icons.copy_rounded, size: 16),
                       label: const Text("Copiar URL"),
                     ),
-                    if (es_pdf)
-                      OutlinedButton.icon(
-                        onPressed: descargando
-                            ? null
-                            : () async {
-                                setStateModal(() {
-                                  descargando = true;
-                                  es_error_descarga = false;
-                                });
-                                try {
-                                  final resp = await http
-                                      .get(Uri.parse(url_completa))
-                                      .timeout(const Duration(seconds: 12));
-                                  if (!ctx.mounted) return;
-                                  if (resp.statusCode == 200) {
-                                    final guardado = await descargarBytesPdf(
-                                      resp.bodyBytes,
-                                      nombre_descarga,
-                                    );
-                                    final kb = (resp.bodyBytes.length / 1024)
-                                        .toStringAsFixed(1);
-                                    if (!ctx.mounted) return;
-                                    setStateModal(() {
-                                      descargando = false;
-                                      es_error_descarga = !guardado;
-                                      estado_descarga = guardado
-                                          ? "✓ PDF descargado ($kb KB)."
-                                          : "No se pudo guardar en el dispositivo. Usa 'Abrir PDF' o 'Copiar URL'.";
-                                    });
-                                  } else {
-                                    setStateModal(() {
-                                      descargando = false;
-                                      es_error_descarga = true;
-                                      estado_descarga =
-                                          "El servidor respondió código ${resp.statusCode}. Intenta abrir o copiar el enlace.";
-                                    });
-                                  }
-                                } catch (_) {
-                                  if (!ctx.mounted) return;
-                                  setStateModal(() {
-                                    descargando = false;
-                                    es_error_descarga = false;
-                                    estado_descarga =
-                                        "No se pudo descargar directo. Usa 'Abrir PDF' o 'Copiar URL'.";
-                                  });
-                                }
-                              },
-                        icon: descargando
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.download_rounded, size: 16),
-                        label: Text(descargando ? "Descargando..." : "Descargar PDF"),
-                      ),
                     ElevatedButton.icon(
                       onPressed: () async {
                         final abierto = await abrirUrlEnNavegador(url_completa);
@@ -3145,9 +3156,7 @@ class _ReceptorLideresClassroomModalState
                         mostrarAvisoSobreModal(
                           context,
                           mensaje: abierto
-                              ? (es_pdf
-                                  ? "Abriendo material PDF en una nueva pestaña"
-                                  : "Abriendo enlace de lectura en el navegador")
+                              ? "Abriendo enlace de lectura en el navegador"
                               : "Enlace copiado al portapapeles para abrir en el navegador",
                         );
                       },
@@ -3158,11 +3167,11 @@ class _ReceptorLideresClassroomModalState
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      icon: Icon(
-                        es_pdf ? Icons.open_in_new_rounded : Icons.open_in_browser_rounded,
+                      icon: const Icon(
+                        Icons.open_in_browser_rounded,
                         size: 16,
                       ),
-                      label: Text(es_pdf ? "Abrir PDF" : "Abrir enlace"),
+                      label: const Text("Abrir enlace"),
                     ),
                   ],
                 ),
@@ -4137,6 +4146,26 @@ class _ReceptorLideresClassroomModalState
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (tarea.archivo_evidencia_url?.trim().isNotEmpty == true)
+                    TextButton.icon(
+                      onPressed: () => VisorArchivoEstandarModal.mostrar(
+                        context,
+                        url: tarea.archivo_evidencia_url!,
+                        nombre_archivo: tarea.evidencia_nombre,
+                        titulo: 'Evidencia · Tarea ${tarea.numero}',
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: BumandColores.azulMarinoProfundo,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.visibility_outlined, size: 14),
+                      label: const Text(
+                        'Visualizar',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                 ],
               ),
             ],
@@ -4183,6 +4212,26 @@ class _ReceptorLideresClassroomModalState
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (tarea.archivo_evidencia_url?.trim().isNotEmpty == true)
+                        TextButton.icon(
+                          onPressed: () => VisorArchivoEstandarModal.mostrar(
+                            context,
+                            url: tarea.archivo_evidencia_url!,
+                            nombre_archivo: tarea.evidencia_nombre,
+                            titulo: 'Evidencia · Tarea ${tarea.numero}',
+                          ),
+                          style: TextButton.styleFrom(
+                            foregroundColor: BumandColores.azulMarinoProfundo,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: const Icon(Icons.visibility_outlined, size: 14),
+                          label: const Text(
+                            'Visualizar',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 8),

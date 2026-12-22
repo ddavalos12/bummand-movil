@@ -7,6 +7,7 @@ import '../../../nucleo/utilidades/formato-horas.dart';
 import '../../../widgets-comunes/barra-superior-bumand.dart';
 import '../../../widgets-comunes/cargando-skeleton.dart';
 import '../../../widgets-comunes/error-widget-personalizado.dart';
+import '../../../widgets-comunes/visor-archivo-estandar-modal.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../../justificaciones/pantallas/solicitar-justificacion-dialogo.dart';
 import '../../justificaciones/servicios/justificaciones-servicio.dart';
@@ -1904,6 +1905,11 @@ class _HistorialAsistenciaPantallaState
     final motivo = s['motivo']?.toString() ?? 'Sin motivo especificado';
     final descripcion = s['descripcion']?.toString() ?? '';
     final archivo = s['nombre_archivo_prueba']?.toString();
+    final archivo_url = (s['archivo_prueba_url'] ??
+            s['archivo_probatorio_url'] ??
+            s['comprobante_url'])
+        ?.toString()
+        .trim();
     final obs_sup = s['observacion_supervisor']?.toString();
     final obs_adm = s['observacion_admin']?.toString();
     final fecha_sup = s['fecha_revision_supervisor']?.toString();
@@ -2051,12 +2057,13 @@ class _HistorialAsistenciaPantallaState
           const SizedBox(height: 10),
 
           // Archivo probatorio adjunto
-          if (archivo != null && archivo.isNotEmpty) ...[
+          if ((archivo != null && archivo.isNotEmpty) ||
+              (archivo_url != null && archivo_url.isNotEmpty)) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
               child: Row(
@@ -2069,7 +2076,9 @@ class _HistorialAsistenciaPantallaState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      archivo,
+                      (archivo != null && archivo.isNotEmpty)
+                          ? archivo
+                          : 'Comprobante adjunto',
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -2079,14 +2088,39 @@ class _HistorialAsistenciaPantallaState
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const Text(
-                    "Respaldo",
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: BumandColores.AZUL_DIACONIA,
+                  if (archivo_url != null && archivo_url.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => VisorArchivoEstandarModal.mostrar(
+                        context,
+                        url: archivo_url,
+                        nombre_archivo: archivo,
+                        titulo: 'Comprobante de Justificación',
+                        subtitulo: motivo,
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: BumandColores.azulMarinoProfundo,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.visibility_outlined, size: 15),
+                      label: const Text(
+                        'Visualizar',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    )
+                  else
+                    const Text(
+                      "Respaldo",
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: BumandColores.AZUL_DIACONIA,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
