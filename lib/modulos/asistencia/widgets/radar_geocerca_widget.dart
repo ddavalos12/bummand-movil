@@ -10,6 +10,7 @@ class RadarGeocercaWidget extends StatefulWidget {
   final Position? posicion;
   final double? distancia_m;
   final double radio_m;
+  final double? radio_efectivo_m;
   final String? error_gps;
   final String? hora_ingreso;
   final String? hora_salida;
@@ -17,6 +18,7 @@ class RadarGeocercaWidget extends StatefulWidget {
   final String? direccion_lugar;
   final String? nombre_becario;
   final VoidCallback? alSeleccionarLugar;
+  final bool es_sede_temporal;
   final bool es_historico;
   final String? fecha_etiqueta;
 
@@ -26,7 +28,8 @@ class RadarGeocercaWidget extends StatefulWidget {
     required this.dentro_geocerca,
     this.posicion,
     this.distancia_m,
-    this.radio_m = 50.0,
+    this.radio_m = 80.0,
+    this.radio_efectivo_m,
     this.error_gps,
     this.hora_ingreso,
     this.hora_salida,
@@ -34,6 +37,7 @@ class RadarGeocercaWidget extends StatefulWidget {
     this.direccion_lugar,
     this.nombre_becario,
     this.alSeleccionarLugar,
+    this.es_sede_temporal = false,
     this.es_historico = false,
     this.fecha_etiqueta,
   });
@@ -117,6 +121,11 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
   Widget build(BuildContext context) {
     final precision_m = widget.posicion?.accuracy.round();
     final distancia_m = widget.distancia_m?.round();
+    final radio_efectivo_redondeado =
+        (widget.radio_efectivo_m ?? widget.radio_m).round();
+    final es_rotativa =
+        (widget.nombre_lugar ?? '').toLowerCase().contains('rotativa') ||
+        (widget.nombre_lugar ?? '').toLowerCase().contains('sucursales');
     final tiene_ingreso = _esHoraValida(widget.hora_ingreso);
     final tiene_salida = _esHoraValida(widget.hora_salida);
     final hora_ingreso_texto = tiene_ingreso
@@ -264,7 +273,7 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
           ),
           const SizedBox(height: 12),
 
-          // Insignia: Dentro del radio permitido · X m
+          // Insignia: En rango (46 m / 130 m) o Fuera de rango (458 m / 130 m)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
@@ -290,25 +299,32 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
                       : const Color(0xFFF87171),
                 ),
                 const SizedBox(width: 7),
-                Text(
-                  ((widget.nombre_lugar ?? '').toLowerCase().contains('rotativa') ||
-                          (widget.nombre_lugar ?? '').toLowerCase().contains('sucursales'))
-                      ? (widget.dentro_geocerca
-                          ? "Agencia rotativa · GPS en vivo verificado"
-                          : "Ubicación GPS no verificable (desactiva GPS falso)")
-                      : (distancia_m == null
-                          ? (widget.dentro_geocerca
-                              ? "Dentro del radio permitido"
-                              : "Verificando distancia GPS...")
-                          : (widget.dentro_geocerca
-                              ? "Dentro del radio permitido · $distancia_m m"
-                              : "Fuera del radio permitido · $distancia_m m")),
-                  style: TextStyle(
-                    color: widget.dentro_geocerca
-                        ? const Color(0xFFD1FAE5)
-                        : const Color(0xFFFEE2E2),
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
+                Flexible(
+                  child: Text(
+                    es_rotativa
+                        ? (widget.dentro_geocerca
+                            ? "Agencia rotativa · GPS en vivo verificado"
+                            : "Ubicación GPS no verificable (desactiva GPS falso)")
+                        : (distancia_m == null
+                            ? (widget.dentro_geocerca
+                                ? "En rango"
+                                : "Verificando distancia GPS...")
+                            : (widget.es_historico &&
+                                    widget.radio_efectivo_m == null
+                                ? (widget.dentro_geocerca
+                                    ? "En rango ($distancia_m m)"
+                                    : "Fuera de rango ($distancia_m m)")
+                                : (widget.dentro_geocerca
+                                    ? "En rango ($distancia_m m / $radio_efectivo_redondeado m)"
+                                    : "Fuera de rango ($distancia_m m / $radio_efectivo_redondeado m)"))),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: widget.dentro_geocerca
+                          ? const Color(0xFFD1FAE5)
+                          : const Color(0xFFFEE2E2),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -342,15 +358,47 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              widget.nombre_lugar ?? "Sede no asignada",
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    widget.nombre_lugar ?? "Sede no asignada",
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (widget.es_sede_temporal) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFB600)
+                                          .withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: const Color(0xFFFFB600),
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      "Hoy",
+                                      style: TextStyle(
+                                        color: Color(0xFFFFB600),
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             if (widget.direccion_lugar != null &&
                                 widget.direccion_lugar!.isNotEmpty)
@@ -368,10 +416,35 @@ class _RadarGeocercaWidgetState extends State<RadarGeocercaWidget>
                       ),
                       if (widget.alSeleccionarLugar != null) ...[
                         const SizedBox(width: 6),
-                        const Icon(
-                          Icons.swap_horiz_rounded,
-                          color: Color(0xFF38BDF8),
-                          size: 18,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF38BDF8)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.swap_horiz_rounded,
+                                color: Color(0xFF38BDF8),
+                                size: 15,
+                              ),
+                              SizedBox(width: 3),
+                              Text(
+                                "Cambiar",
+                                style: TextStyle(
+                                  color: Color(0xFF38BDF8),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ],

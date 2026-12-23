@@ -1,13 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../nucleo/constantes/api-constantes.dart';
 import '../../../nucleo/tema/colores.dart';
 import '../../../nucleo/utilidades/formato-horas.dart';
 import '../../../widgets-comunes/barra-superior-bumand.dart';
@@ -15,6 +12,7 @@ import '../../animaciones/animaciones.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../modelos/tipo-asistencia.dart';
 import '../proveedores/asistencia-proveedor.dart';
+import '../repositorios/asistencia-repositorio.dart';
 import '../widgets/radar_geocerca_widget.dart';
 import '../../eventos/modelos/evento.dart';
 import '../../eventos/servicios/eventos-servicio.dart';
@@ -32,10 +30,18 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
     with WidgetsBindingObserver {
   static const _FONDO = BumandColores.fondo;
   static const Duration _MAX_ANTIGUEDAD_GPS = Duration(seconds: 8);
+  static const String _CLAVE_SEDE_TEMPORAL_ID = 'asistencia_sede_temporal_id';
+  static const String _CLAVE_SEDE_TEMPORAL_FECHA =
+      'asistencia_sede_temporal_fecha';
+  static const String _CLAVE_SEDE_TEMPORAL_USUARIO_ID =
+      'asistencia_sede_temporal_usuario_id';
 
   String _tipo = TipoAsistencia.practicas.valor;
   Map<String, dynamic>? _lugar_practicas_seleccionado;
   Map<String, dynamic>? _lugar_servicio_seleccionado;
+  Map<String, dynamic>? _lugar_perfil_sincronizado;
+  String? _nombre_becario_sincronizado;
+  int? _sede_temporal_id_pendiente;
   bool _mostrar_celebracion = false;
 
   Position? _posicion_actual;
@@ -45,7 +51,8 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
   bool _marcando_asistencia = false;
   bool _dentro_de_geocerca = false;
   double? _distancia_actual_m;
-  double _radio_tolerancia_m = 60.0;
+  double _radio_tolerancia_m = AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M;
+  double _radio_efectivo_m = AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M;
   String? _mensaje_error_gps;
   bool _evaluado_con_perfil = false;
 
@@ -65,12 +72,19 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _escanearUbicacion();
-      _iniciarStreamGps();
-      _cargarEventosServicio();
-      _cargarLugaresPractica();
-      _cargarMarcacionesHoy();
+      _inicializarPantalla();
     });
+  }
+
+  Future<void> _inicializarPantalla() async {
+    await _cargarSedeTemporalDiaria();
+    if (!mounted) return;
+    unawaited(_refrescarPerfilSilencioso());
+    unawaited(_cargarLugaresPractica());
+    unawaited(_escanearUbicacion());
+    unawaited(_iniciarStreamGps());
+    unawaited(_cargarEventosServicio());
+    unawaited(_cargarMarcacionesHoy());
   }
 
   @override
@@ -84,11 +98,202 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_verificarVigenciaSedeTemporal());
+      unawaited(_refrescarPerfilSilencioso());
+      unawaited(_cargarLugaresPractica());
       _escanearUbicacion();
       if (_suscripcion_gps == null) {
         _iniciarStreamGps();
       }
     }
+  }
+
+  int? _extraerIdLugar(Map<String, dynamic>? lugar) {
+    if (lugar == null) return null;
+    final raw = lugar['id'] ?? lugar['lugar_practica_id'];
+    return raw is int ? raw : int.tryParse('${raw ?? ''}');
+  }
+
+  Map<String, dynamic>? _extraerLugarPerfil(Map<String, dynamic>? datos) {
+    if (datos == null) return null;
+    final raw = datos['lugarPractica'] ?? datos['lugar_practica'];
+    if (raw is Map) {
+      return AsistenciaRepositorio.normalizarLugarPractica(
+        Map<String, dynamic>.from(raw),
+      );
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _obtenerLugarPerfilOficial([
+    Map<String, dynamic>? lugar_perfil_override,
+  ]) {
+    if (_lugar_perfil_sincronizado != null) {
+      return _lugar_perfil_sincronizado;
+    }
+    if (lugar_perfil_override != null) {
+      return AsistenciaRepositorio.normalizarLugarPractica(
+        lugar_perfil_override,
+      );
+    }
+    final datos_perfil = ref.read(perfil_proveedor).asData?.value.datos;
+    return _extraerLugarPerfil(datos_perfil);
+  }
+
+  bool _usaSedeTemporal(Map<String, dynamic>? lugar_oficial) {
+    if (_tipo != TipoAsistencia.practicas.valor ||
+        _lugar_practicas_seleccionado == null) {
+      return false;
+    }
+    final id_seleccionado = _extraerIdLugar(_lugar_practicas_seleccionado);
+    final id_oficial = _extraerIdLugar(lugar_oficial);
+    if (id_seleccionado != null && id_oficial != null) {
+      return id_seleccionado != id_oficial;
+    }
+    final nom_sel =
+        (_lugar_practicas_seleccionado?['nombre'] ?? '').toString().trim();
+    final nom_ofi = (lugar_oficial?['nombre'] ?? '').toString().trim();
+    return nom_sel.isNotEmpty && nom_sel != nom_ofi;
+  }
+
+  Future<void> _cargarSedeTemporalDiaria() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final fecha_guardada = prefs.getString(_CLAVE_SEDE_TEMPORAL_FECHA);
+      final id_guardado = prefs.getInt(_CLAVE_SEDE_TEMPORAL_ID);
+      final usuario_guardado = prefs.getInt(_CLAVE_SEDE_TEMPORAL_USUARIO_ID);
+      final hoy_bolivia = AsistenciaRepositorio.obtenerFechaHoyBoliviaIso();
+
+      if (fecha_guardada == null ||
+          id_guardado == null ||
+          fecha_guardada != hoy_bolivia) {
+        if (fecha_guardada != null || id_guardado != null) {
+          await _limpiarSedeTemporalDiaria();
+        }
+        if (mounted) {
+          setState(() {
+            _sede_temporal_id_pendiente = null;
+            _lugar_practicas_seleccionado = null;
+          });
+        }
+        return;
+      }
+
+      final usuario_actual_id = ref.read(autenticacion_proveedor).usuario?.id;
+      if (usuario_guardado != null &&
+          usuario_actual_id != null &&
+          usuario_guardado != usuario_actual_id) {
+        return;
+      }
+
+      _sede_temporal_id_pendiente = id_guardado;
+      _aplicarSedeTemporalSiDisponible();
+    } catch (_) {}
+  }
+
+  Future<void> _verificarVigenciaSedeTemporal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final fecha_guardada = prefs.getString(_CLAVE_SEDE_TEMPORAL_FECHA);
+      final hoy_bolivia = AsistenciaRepositorio.obtenerFechaHoyBoliviaIso();
+      if (fecha_guardada != null && fecha_guardada != hoy_bolivia) {
+        await _limpiarSedeTemporalDiaria();
+        if (!mounted) return;
+        setState(() {
+          _sede_temporal_id_pendiente = null;
+          _lugar_practicas_seleccionado = null;
+        });
+        final lugar_activo = _resolverLugarActivo();
+        if (_posicion_actual != null && lugar_activo != null) {
+          _evaluarGeocerca(_posicion_actual!, lugar_activo);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _aplicarSedeTemporalSiDisponible() {
+    final id_objetivo = _sede_temporal_id_pendiente;
+    if (id_objetivo == null || _sedes_diaconia.isEmpty || !mounted) return;
+    Map<String, dynamic>? encontrada;
+    for (final sede in _sedes_diaconia) {
+      if (_extraerIdLugar(sede) == id_objetivo) {
+        encontrada = sede;
+        break;
+      }
+    }
+    if (encontrada == null) return;
+    setState(() {
+      _lugar_practicas_seleccionado = encontrada;
+    });
+    if (_posicion_actual != null && _tipo == TipoAsistencia.practicas.valor) {
+      _evaluarGeocerca(_posicion_actual!, encontrada);
+    }
+  }
+
+  Future<void> _guardarSedeTemporalDiaria(Map<String, dynamic> sede) async {
+    final id_sede = _extraerIdLugar(sede);
+    final id_oficial = _extraerIdLugar(_obtenerLugarPerfilOficial());
+    if (id_sede == null) return;
+
+    if (id_oficial != null && id_sede == id_oficial) {
+      await _limpiarSedeTemporalDiaria();
+      return;
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hoy_bolivia = AsistenciaRepositorio.obtenerFechaHoyBoliviaIso();
+      final usuario_id = ref.read(autenticacion_proveedor).usuario?.id;
+      await prefs.setInt(_CLAVE_SEDE_TEMPORAL_ID, id_sede);
+      await prefs.setString(_CLAVE_SEDE_TEMPORAL_FECHA, hoy_bolivia);
+      if (usuario_id != null) {
+        await prefs.setInt(_CLAVE_SEDE_TEMPORAL_USUARIO_ID, usuario_id);
+      }
+      _sede_temporal_id_pendiente = id_sede;
+    } catch (_) {}
+  }
+
+  Future<void> _limpiarSedeTemporalDiaria() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_CLAVE_SEDE_TEMPORAL_ID);
+      await prefs.remove(_CLAVE_SEDE_TEMPORAL_FECHA);
+      await prefs.remove(_CLAVE_SEDE_TEMPORAL_USUARIO_ID);
+    } catch (_) {}
+  }
+
+  Future<void> _refrescarPerfilSilencioso() async {
+    try {
+      final res = await ref.read(asistencia_repositorio_proveedor).obtenerPerfil();
+      if (!mounted || !res.exito || res.datos == null) return;
+
+      final lugar_actualizado = _extraerLugarPerfil(res.datos);
+      final nombre_actualizado = res.datos!['nombre']?.toString();
+      final id_anterior = _extraerIdLugar(_obtenerLugarPerfilOficial());
+      final id_nuevo = _extraerIdLugar(lugar_actualizado);
+
+      setState(() {
+        if (lugar_actualizado != null) {
+          _lugar_perfil_sincronizado = lugar_actualizado;
+        }
+        if (nombre_actualizado != null && nombre_actualizado.trim().isNotEmpty) {
+          _nombre_becario_sincronizado = nombre_actualizado;
+        }
+      });
+
+      if (lugar_actualizado != null &&
+          id_nuevo != null &&
+          id_nuevo != id_anterior) {
+        ref.invalidate(perfil_proveedor);
+      }
+
+      if (_lugar_practicas_seleccionado == null &&
+          _tipo == TipoAsistencia.practicas.valor &&
+          lugar_actualizado != null &&
+          _posicion_actual != null) {
+        _evaluarGeocerca(_posicion_actual!, lugar_actualizado);
+      }
+    } catch (_) {}
   }
 
   Future<void> _iniciarStreamGps() async {
@@ -131,10 +336,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
   Map<String, dynamic>? _resolverLugarActivo([
     Map<String, dynamic>? lugar_perfil_override,
   ]) {
-    final perfil_raw =
-        ref.read(perfil_proveedor).asData?.value.datos?["lugarPractica"];
-    final Map<String, dynamic>? lugar_perfil = lugar_perfil_override ??
-        (perfil_raw is Map ? Map<String, dynamic>.from(perfil_raw) : null);
+    final lugar_perfil = _obtenerLugarPerfilOficial(lugar_perfil_override);
     final sede_servidor =
         _sedes_diaconia.isNotEmpty ? _sedes_diaconia.first : null;
 
@@ -203,45 +405,21 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
 
   Future<void> _cargarLugaresPractica() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token =
-          ref.read(autenticacion_proveedor).usuario?.token ??
-          prefs.getString('token');
-      final res = await http
-          .get(
-            Uri.parse('${ApiConstantes.RUTA_BASE}/api/lugares-practica'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (token != null) 'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-      if (res.statusCode == 200) {
-        final raw = jsonDecode(res.body);
-        if (raw is List && raw.isNotEmpty && mounted) {
-          final sedes = raw.whereType<Map>().map((m) {
-            final mapa = Map<String, dynamic>.from(m);
-            return <String, dynamic>{
-              "id": mapa["id"],
-              "nombre": (mapa["nombre"] ?? "Sede institucional").toString(),
-              "direccion": (mapa["direccion"] ?? "").toString(),
-              "latitud": double.tryParse(mapa["latitud"]?.toString() ?? "") ?? -16.500054,
-              "longitud": double.tryParse(mapa["longitud"]?.toString() ?? "") ?? -68.173455,
-              "radio_tolerancia_m": double.tryParse(mapa["radio_tolerancia_m"]?.toString() ?? "") ?? 60.0,
-            };
-          }).toList();
-          if (sedes.isNotEmpty) {
-            setState(() {
-              _sedes_diaconia = sedes;
-              _error_lugares = null;
-            });
-            final lugar_activo = _resolverLugarActivo();
-            if (_posicion_actual != null && lugar_activo != null) {
-              _evaluarGeocerca(_posicion_actual!, lugar_activo);
-            }
-          }
+      final res =
+          await ref.read(asistencia_repositorio_proveedor).obtenerLugaresPractica();
+      if (!mounted) return;
+      if (res.exito && res.datos != null && res.datos!.isNotEmpty) {
+        final sedes = res.datos!;
+        setState(() {
+          _sedes_diaconia = sedes;
+          _error_lugares = null;
+        });
+        _aplicarSedeTemporalSiDisponible();
+        final lugar_activo = _resolverLugarActivo();
+        if (_posicion_actual != null && lugar_activo != null) {
+          _evaluarGeocerca(_posicion_actual!, lugar_activo);
         }
-      } else if (mounted) {
+      } else if (!res.exito) {
         setState(() => _error_lugares = 'No se pudieron cargar las sedes');
       }
     } catch (_) {
@@ -359,21 +537,16 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
 
   void _evaluarGeocerca(Position posicion, Map<String, dynamic>? lugar) {
     final repo = ref.read(asistencia_repositorio_proveedor);
-    final nombre_lower = (lugar?["nombre"] ?? "").toString().toLowerCase();
-    final id_lugar = int.tryParse((lugar?["id"] ?? "").toString());
     final radio_crudo = double.tryParse(
           (lugar?["radio_tolerancia_m"] ??
                   lugar?["radioToleranciaM"] ??
                   lugar?["radio_metros"] ??
-                  150.0)
+                  AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M)
               .toString(),
         ) ??
-        150.0;
+        AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M;
     final es_rotativo = _tipo == TipoAsistencia.practicas.valor &&
-        (id_lugar == 2 ||
-            nombre_lower.contains('rotativa') ||
-            nombre_lower.contains('sucursales') ||
-            radio_crudo == 0);
+        AsistenciaRepositorio.esSedeRotativa(lugar);
 
     final latitud = double.tryParse(
           lugar?["latitud"]?.toString() ?? "-16.500054",
@@ -383,7 +556,11 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
           lugar?["longitud"]?.toString() ?? "-68.173455",
         ) ??
         -68.173455;
-    final radio = radio_crudo < 150.0 ? 150.0 : radio_crudo;
+    final radio_base = AsistenciaRepositorio.calcularRadioBase(radio_crudo);
+    final radio_efectivo = AsistenciaRepositorio.calcularRadioEfectivo(
+      radio_tolerancia_m: radio_crudo,
+      precision_gps: posicion.accuracy,
+    );
 
     final distancia = es_rotativo
         ? 0.0
@@ -398,7 +575,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
             posicion: posicion,
             latitud_destino: latitud,
             longitud_destino: longitud,
-            radio_tolerancia_m: radio,
+            radio_tolerancia_m: radio_crudo,
           );
 
     if (dentro && !_dentro_de_geocerca) {
@@ -409,7 +586,8 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
       _posicion_actual = posicion;
       _escaneando_gps = false;
       _distancia_actual_m = distancia;
-      _radio_tolerancia_m = radio;
+      _radio_tolerancia_m = radio_base;
+      _radio_efectivo_m = radio_efectivo;
       _dentro_de_geocerca = dentro;
       _mensaje_error_gps = null;
     });
@@ -599,9 +777,15 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
       }
 
       lugar_efectivo ??= _resolverLugarActivo();
-      final int? lugar_practica_id = (lugar_efectivo?['id'] is int)
-          ? lugar_efectivo!['id'] as int
-          : int.tryParse((lugar_efectivo?['id'] ?? '').toString());
+      final int? lugar_practica_id = _extraerIdLugar(lugar_efectivo);
+      final bloques_lugar = AsistenciaRepositorio.normalizarBloquesSede(
+        lugar_efectivo?['bloques'],
+      );
+      final bloque_directo = lugar_efectivo?['bloque']?.toString().trim();
+      final String? bloque_efectivo =
+          (bloque_directo != null && bloque_directo.isNotEmpty)
+              ? bloque_directo
+              : (bloques_lugar.isNotEmpty ? bloques_lugar.first : null);
 
       final notificador = ref.read(asistencia_notificador_proveedor.notifier);
       final error = ingreso
@@ -611,6 +795,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
               lugar: lugar_efectivo,
               evento_id: evento_id,
               lugar_practica_id: lugar_practica_id,
+              bloque: bloque_efectivo,
             )
           : await notificador.registrarSalida(
               _tipo,
@@ -618,6 +803,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
               lugar: lugar_efectivo,
               evento_id: evento_id,
               lugar_practica_id: lugar_practica_id,
+              bloque: bloque_efectivo,
             );
 
       if (!mounted) return;
@@ -652,91 +838,62 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
   }
 
   void _mostrarDialogoSeleccionarAgencia() {
+    final lugar_oficial = _obtenerLugarPerfilOficial();
+    final lugar_actual = _resolverLugarActivo(lugar_oficial);
+    final repo = ref.read(asistencia_repositorio_proveedor);
+    final es_temporal = _usaSedeTemporal(lugar_oficial);
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    const Icon(Icons.swap_horiz, color: BumandColores.AZUL_DIACONIA),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        "Sede / Lugar asignado",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              SizedBox(
-                height: 280,
-                child: ListView.builder(
-                  itemCount: _sedes_diaconia.length,
-                  itemBuilder: (ctx, i) {
-                    final ag = _sedes_diaconia[i];
-                    final es_actual = (_lugar_practicas_seleccionado != null &&
-                        _lugar_practicas_seleccionado!["nombre"] == ag["nombre"]);
-                    return ListTile(
-                      leading: Icon(
-                        Icons.apartment,
-                        color: es_actual
-                            ? BumandColores.AZUL_DIACONIA
-                            : Colors.grey.shade600,
-                      ),
-                      title: Text(
-                        ag["nombre"].toString(),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              es_actual ? FontWeight.bold : FontWeight.w500,
-                          color: es_actual
-                              ? BumandColores.AZUL_DIACONIA
-                              : Colors.black87,
-                        ),
-                      ),
-                      subtitle: Text(
-                        ag["direccion"].toString(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      trailing: es_actual
-                          ? const Icon(
-                              Icons.check_circle,
-                              color: BumandColores.AZUL_DIACONIA,
-                            )
-                          : null,
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        setState(() {
-                          _lugar_practicas_seleccionado = ag;
-                        });
-                        if (_posicion_actual != null) {
-                          _evaluarGeocerca(_posicion_actual!, ag);
-                        }
-                        _escanearUbicacion(lugar_param: ag);
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+        return _SelectorAgenciaSheet(
+          sedes: _sedes_diaconia,
+          posicion_actual: _posicion_actual,
+          lugar_actual: lugar_actual,
+          lugar_asignado: lugar_oficial,
+          usa_sede_temporal: es_temporal,
+          repositorio: repo,
+          alSeleccionar: (ag) async {
+            Navigator.pop(ctx);
+            final normalizada = AsistenciaRepositorio.normalizarLugarPractica(ag);
+            await _guardarSedeTemporalDiaria(normalizada);
+            if (!mounted) return;
+            final id_sel = _extraerIdLugar(normalizada);
+            final id_ofi = _extraerIdLugar(lugar_oficial);
+            setState(() {
+              if (id_sel != null && id_ofi != null && id_sel == id_ofi) {
+                _lugar_practicas_seleccionado = null;
+                _sede_temporal_id_pendiente = null;
+              } else {
+                _lugar_practicas_seleccionado = normalizada;
+                _sede_temporal_id_pendiente = id_sel;
+              }
+            });
+            if (_posicion_actual != null) {
+              _evaluarGeocerca(_posicion_actual!, normalizada);
+            }
+            _escanearUbicacion(lugar_param: normalizada);
+          },
+          alVolverAsignada: () async {
+            Navigator.pop(ctx);
+            await _limpiarSedeTemporalDiaria();
+            if (!mounted) return;
+            setState(() {
+              _lugar_practicas_seleccionado = null;
+              _sede_temporal_id_pendiente = null;
+            });
+            final sede_oficial_actual = _obtenerLugarPerfilOficial();
+            if (_posicion_actual != null && sede_oficial_actual != null) {
+              _evaluarGeocerca(_posicion_actual!, sede_oficial_actual);
+            }
+            _escanearUbicacion(lugar_param: sede_oficial_actual);
+          },
         );
       },
     );
@@ -971,7 +1128,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
   @override
   Widget build(BuildContext context) {
     ref.listen(perfil_proveedor, (anterior, siguiente) {
-      final lugar_perfil = siguiente.asData?.value.datos?["lugarPractica"];
+      final lugar_perfil = _extraerLugarPerfil(siguiente.asData?.value.datos);
       if (lugar_perfil != null &&
           _lugar_practicas_seleccionado == null &&
           _tipo == TipoAsistencia.practicas.valor) {
@@ -987,10 +1144,9 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
     final perfil_async = ref.watch(perfil_proveedor);
     final estado_accion = ref.watch(asistencia_notificador_proveedor);
 
-    final lugar_perfil_raw = perfil_async.asData?.value.datos?["lugarPractica"];
-    final Map<String, dynamic>? lugar_perfil_actual = lugar_perfil_raw is Map
-        ? Map<String, dynamic>.from(lugar_perfil_raw)
-        : null;
+    final lugar_perfil_actual = _obtenerLugarPerfilOficial(
+      _extraerLugarPerfil(perfil_async.asData?.value.datos),
+    );
     if (!_evaluado_con_perfil &&
         lugar_perfil_actual != null &&
         _lugar_practicas_seleccionado == null &&
@@ -1007,6 +1163,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
     }
 
     final lugar = _resolverLugarActivo(lugar_perfil_actual);
+    final es_sede_temporal = _usaSedeTemporal(lugar_perfil_actual);
 
     String nombre_lugar = _tipo == TipoAsistencia.escuelaLideres.valor
         ? "Escuela de Líderes Diaconales"
@@ -1029,7 +1186,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
       }
     }
 
-    final nombre_becario =
+    final nombre_becario = _nombre_becario_sincronizado ??
         perfil_async.asData?.value.datos?["nombre"] ??
         ref.read(autenticacion_proveedor).usuario?.nombre ??
         "Becario";
@@ -1077,9 +1234,11 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
         children: [
           RefreshIndicator(
             onRefresh: () async {
-              ref.invalidate(perfil_proveedor);
+              await _verificarVigenciaSedeTemporal();
+              await _refrescarPerfilSilencioso();
+              await _cargarLugaresPractica();
               await _cargarEventosServicio();
-              await _escanearUbicacion(lugar_param: lugar);
+              await _escanearUbicacion();
             },
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1102,18 +1261,74 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
                   posicion: _posicion_actual,
                   distancia_m: _distancia_actual_m,
                   radio_m: _radio_tolerancia_m,
+                  radio_efectivo_m: _radio_efectivo_m,
                   error_gps: _mensaje_error_gps,
                   hora_ingreso: _hora_marcada_ingreso,
                   hora_salida: _hora_marcada_salida,
                   nombre_lugar: nombre_lugar,
                   direccion_lugar: desc_lugar,
                   nombre_becario: nombre_becario,
+                  es_sede_temporal: es_sede_temporal,
                   alSeleccionarLugar: _tipo == TipoAsistencia.practicas.valor
                       ? _mostrarDialogoSeleccionarAgencia
                       : (_tipo == TipoAsistencia.accionesServicio.valor
                           ? _mostrarDialogoSeleccionarLugarServicio
                           : null),
                 ),
+                if (_mensaje_error_gps != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.gps_off_rounded,
+                          color: Color(0xFFDC2626),
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _mensaje_error_gps!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF991B1B),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            await _refrescarPerfilSilencioso();
+                            await _cargarLugaresPractica();
+                            await _escanearUbicacion();
+                          },
+                          icon: const Icon(
+                            Icons.my_location_rounded,
+                            size: 15,
+                            color: BumandColores.azulMarinoProfundo,
+                          ),
+                          label: const Text(
+                            "Reintentar",
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: BumandColores.azulMarinoProfundo,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
 
                 // 3. Botones de acción principales: Marcar ingreso (Azul) y Marcar salida (Borde Azul)
@@ -1144,7 +1359,7 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            "Distancia GPS actual: ${_distancia_actual_m?.round() ?? 0} m (fuera de radio ${_radio_tolerancia_m.round()} m). Puedes registrar tu marcación con coordenadas GPS.",
+                            "Distancia GPS actual: ${_distancia_actual_m?.round() ?? 0} m (fuera de radio efectivo ${_radio_efectivo_m.round()} m). Puedes registrar tu marcación con coordenadas GPS.",
                             style: const TextStyle(
                               fontSize: 11.5,
                               color: Color(0xFF92400E),
@@ -1499,6 +1714,553 @@ class _AsistenciaPantallaState extends ConsumerState<AsistenciaPantalla>
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AgenciaEvaluada {
+  final Map<String, dynamic> sede;
+  final double? distancia_m;
+  final bool en_rango;
+  final bool es_rotativa;
+  final List<String> bloques;
+
+  const _AgenciaEvaluada({
+    required this.sede,
+    required this.distancia_m,
+    required this.en_rango,
+    required this.es_rotativa,
+    required this.bloques,
+  });
+}
+
+class _SelectorAgenciaSheet extends StatefulWidget {
+  final List<Map<String, dynamic>> sedes;
+  final Position? posicion_actual;
+  final Map<String, dynamic>? lugar_actual;
+  final Map<String, dynamic>? lugar_asignado;
+  final bool usa_sede_temporal;
+  final AsistenciaRepositorio repositorio;
+  final Future<void> Function(Map<String, dynamic> sede) alSeleccionar;
+  final Future<void> Function() alVolverAsignada;
+
+  const _SelectorAgenciaSheet({
+    required this.sedes,
+    required this.posicion_actual,
+    required this.lugar_actual,
+    required this.lugar_asignado,
+    required this.usa_sede_temporal,
+    required this.repositorio,
+    required this.alSeleccionar,
+    required this.alVolverAsignada,
+  });
+
+  @override
+  State<_SelectorAgenciaSheet> createState() => _SelectorAgenciaSheetState();
+}
+
+class _SelectorAgenciaSheetState extends State<_SelectorAgenciaSheet> {
+  final TextEditingController _controlador_busqueda = TextEditingController();
+  String _consulta = '';
+
+  @override
+  void dispose() {
+    _controlador_busqueda.dispose();
+    super.dispose();
+  }
+
+  int? _idDe(Map<String, dynamic>? mapa) {
+    if (mapa == null) return null;
+    final raw = mapa['id'] ?? mapa['lugar_practica_id'];
+    return raw is int ? raw : int.tryParse('${raw ?? ''}');
+  }
+
+  String _formatearDistancia(double metros) {
+    if (metros < 1000) {
+      return '${metros.round()} m';
+    }
+    return '${(metros / 1000).toStringAsFixed(1)} km';
+  }
+
+  List<_AgenciaEvaluada> _construirListaFiltrada() {
+    final pos = widget.posicion_actual;
+    final consulta_norm = _consulta.trim().toLowerCase();
+
+    final evaluadas = <_AgenciaEvaluada>[];
+    for (final sede_raw in widget.sedes) {
+      final sede = AsistenciaRepositorio.normalizarLugarPractica(sede_raw);
+      final bloques = AsistenciaRepositorio.normalizarBloquesSede(
+        sede['bloques'],
+      );
+      if (consulta_norm.isNotEmpty) {
+        final nombre = (sede['nombre'] ?? '').toString().toLowerCase();
+        final direccion = (sede['direccion'] ?? '').toString().toLowerCase();
+        final bloques_txt = bloques.join(' ').toLowerCase();
+        if (!nombre.contains(consulta_norm) &&
+            !direccion.contains(consulta_norm) &&
+            !bloques_txt.contains(consulta_norm)) {
+          continue;
+        }
+      }
+
+      final es_rotativa = AsistenciaRepositorio.esSedeRotativa(sede);
+      double? distancia_m;
+      bool en_rango = false;
+      if (pos != null) {
+        if (es_rotativa) {
+          en_rango = !pos.isMocked;
+        } else {
+          final lat = double.tryParse('${sede['latitud'] ?? ''}') ?? -16.500054;
+          final lng = double.tryParse('${sede['longitud'] ?? ''}') ?? -68.173455;
+          final radio = double.tryParse('${sede['radio_tolerancia_m'] ?? ''}') ??
+              AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M;
+          distancia_m = widget.repositorio.calcularDistancia(
+            posicion: pos,
+            latitud_destino: lat,
+            longitud_destino: lng,
+          );
+          en_rango = widget.repositorio.validarGeocerca(
+            posicion: pos,
+            latitud_destino: lat,
+            longitud_destino: lng,
+            radio_tolerancia_m: radio,
+          );
+        }
+      }
+
+      evaluadas.add(
+        _AgenciaEvaluada(
+          sede: sede,
+          distancia_m: distancia_m,
+          en_rango: en_rango,
+          es_rotativa: es_rotativa,
+          bloques: bloques,
+        ),
+      );
+    }
+
+    if (pos != null) {
+      evaluadas.sort((a, b) {
+        final da = a.distancia_m;
+        final db = b.distancia_m;
+        if (da == null && db == null) return 0;
+        if (da == null) return 1;
+        if (db == null) return -1;
+        return da.compareTo(db);
+      });
+    }
+
+    return evaluadas;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtradas = _construirListaFiltrada();
+    final id_actual = _idDe(widget.lugar_actual);
+    final id_asignado = _idDe(widget.lugar_asignado);
+    final nombre_asignado =
+        widget.lugar_asignado?['nombre']?.toString().trim();
+    final altura_maxima = MediaQuery.of(context).size.height * 0.72;
+    final padding_teclado = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: padding_teclado),
+      child: SizedBox(
+        height: altura_maxima,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: BumandColores.azulMarinoProfundo
+                          .withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.swap_horiz_rounded,
+                      color: BumandColores.azulMarinoProfundo,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Cambiar de sede",
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: BumandColores.negro,
+                          ),
+                        ),
+                        Text(
+                          widget.posicion_actual != null
+                              ? "Ordenadas por cercanía GPS · ${widget.sedes.length} sedes"
+                              : "${widget.sedes.length} sedes institucionales disponibles",
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+
+            if (widget.usa_sede_temporal && widget.lugar_asignado != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: ActionChip(
+                  avatar: const Icon(
+                    Icons.home_work_rounded,
+                    size: 16,
+                    color: BumandColores.azulMarinoProfundo,
+                  ),
+                  label: Text(
+                    nombre_asignado != null && nombre_asignado.isNotEmpty
+                        ? "Volver a mi sede asignada ($nombre_asignado)"
+                        : "Volver a mi sede asignada",
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: BumandColores.azulMarinoProfundo,
+                    ),
+                  ),
+                  backgroundColor:
+                      BumandColores.azulMarinoProfundo.withValues(alpha: 0.08),
+                  side: BorderSide(
+                    color: BumandColores.azulMarinoProfundo
+                        .withValues(alpha: 0.35),
+                  ),
+                  shape: const StadiumBorder(),
+                  onPressed: widget.alVolverAsignada,
+                ),
+              ),
+
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: TextField(
+                controller: _controlador_busqueda,
+                onChanged: (valor) => setState(() => _consulta = valor),
+                decoration: InputDecoration(
+                  hintText: "Buscar agencia por nombre o dirección...",
+                  hintStyle: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF94A3B8),
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: Color(0xFF64748B),
+                  ),
+                  suffixIcon: _consulta.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                          onPressed: () {
+                            _controlador_busqueda.clear();
+                            setState(() => _consulta = '');
+                          },
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: BumandColores.fondo,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: BumandColores.grisClaro),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: BumandColores.grisClaro),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: BumandColores.azulMarinoProfundo,
+                      width: 1.4,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            const Divider(height: 1),
+
+            Expanded(
+              child: filtradas.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _consulta.trim().isNotEmpty
+                              ? 'No se encontraron agencias para "$_consulta".'
+                              : 'No hay sedes disponibles en este momento.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                      itemCount: filtradas.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, i) {
+                        final item = filtradas[i];
+                        final ag = item.sede;
+                        final id_ag = _idDe(ag);
+                        final es_actual = (id_actual != null && id_ag != null)
+                            ? id_actual == id_ag
+                            : (widget.lugar_actual?['nombre'] == ag['nombre']);
+                        final es_asignada =
+                            id_asignado != null && id_ag == id_asignado;
+                        final direccion = (ag['direccion'] ?? '').toString();
+                        final bloques_texto = item.bloques.join(' · ');
+
+                        final color_borde = es_actual
+                            ? BumandColores.azulMarinoProfundo
+                            : (item.en_rango && !item.es_rotativa
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFE2E8F0));
+                        final color_fondo = es_actual
+                            ? BumandColores.azulMarinoProfundo
+                                .withValues(alpha: 0.06)
+                            : (item.en_rango && !item.es_rotativa
+                                ? const Color(0xFFECFDF5)
+                                : Colors.white);
+
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: color_fondo,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: color_borde,
+                              width: es_actual ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => widget.alSeleccionar(ag),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      item.es_rotativa
+                                          ? Icons.sync_alt_rounded
+                                          : Icons.apartment_rounded,
+                                      color: es_actual
+                                          ? BumandColores.azulMarinoProfundo
+                                          : (item.en_rango && !item.es_rotativa
+                                              ? const Color(0xFF059669)
+                                              : const Color(0xFF64748B)),
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  ag['nombre'].toString(),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: es_actual ||
+                                                            item.en_rango
+                                                        ? FontWeight.bold
+                                                        : FontWeight.w600,
+                                                    color: es_actual
+                                                        ? BumandColores
+                                                            .azulMarinoProfundo
+                                                        : BumandColores.negro,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (es_asignada) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: BumandColores
+                                                        .azulMarinoProfundo
+                                                        .withValues(
+                                                            alpha: 0.12),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                  ),
+                                                  child: const Text(
+                                                    "Asignada",
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: BumandColores
+                                                          .azulMarinoProfundo,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          if (direccion.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  top: 2),
+                                              child: Text(
+                                                direccion,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              ),
+                                            ),
+                                          if (bloques_texto.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  top: 2),
+                                              child: Text(
+                                                bloques_texto,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: Color(0xFF475569),
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (item.distancia_m != null)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: item.en_rango
+                                                  ? const Color(0xFF10B981)
+                                                  : const Color(0xFFF1F5F9),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              item.en_rango
+                                                  ? "En rango · ${_formatearDistancia(item.distancia_m!)}"
+                                                  : _formatearDistancia(
+                                                      item.distancia_m!,
+                                                    ),
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: item.en_rango
+                                                    ? Colors.white
+                                                    : const Color(0xFF475569),
+                                              ),
+                                            ),
+                                          )
+                                        else if (item.es_rotativa)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: BumandColores.azulCieloSuave
+                                                  .withValues(alpha: 0.14),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: const Text(
+                                              "Rotativa",
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.bold,
+                                                color:
+                                                    BumandColores.azulPetroleo,
+                                              ),
+                                            ),
+                                          ),
+                                        if (es_actual)
+                                          const Padding(
+                                            padding: EdgeInsets.only(top: 4),
+                                            child: Icon(
+                                              Icons.check_circle_rounded,
+                                              color: BumandColores
+                                                  .azulMarinoProfundo,
+                                              size: 18,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

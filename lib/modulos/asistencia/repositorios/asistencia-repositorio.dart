@@ -14,6 +14,9 @@ import '../../../nucleo/utilidades/resultado.dart';
 import '../modelos/registro-auditoria-asistencia-modelo.dart';
 
 class AsistenciaRepositorio {
+  static const double RADIO_MINIMO_OPERATIVO_M = 80.0;
+  static const double MARGEN_GPS_MAXIMO_M = 50.0;
+
   final http.Client? cliente;
   final ColaOfflineServicio? cola_offline;
 
@@ -21,6 +24,126 @@ class AsistenciaRepositorio {
     this.cliente,
     this.cola_offline,
   });
+
+  static double calcularRadioBase(double radio_tolerancia_m) {
+    final crudo = radio_tolerancia_m.isFinite ? radio_tolerancia_m : 0.0;
+    return crudo < RADIO_MINIMO_OPERATIVO_M ? RADIO_MINIMO_OPERATIVO_M : crudo;
+  }
+
+  static double calcularMargenGps(double precision_gps) {
+    if (!precision_gps.isFinite) return 0.0;
+    return precision_gps.clamp(0.0, MARGEN_GPS_MAXIMO_M).toDouble();
+  }
+
+  static double calcularRadioEfectivo({
+    required double radio_tolerancia_m,
+    required double precision_gps,
+  }) {
+    return calcularRadioBase(radio_tolerancia_m) +
+        calcularMargenGps(precision_gps);
+  }
+
+  static String obtenerFechaHoyBoliviaIso([DateTime? referencia]) {
+    final utc = (referencia ?? DateTime.now()).toUtc();
+    final bolivia = utc.subtract(const Duration(hours: 4));
+    final anio = bolivia.year.toString().padLeft(4, '0');
+    final mes = bolivia.month.toString().padLeft(2, '0');
+    final dia = bolivia.day.toString().padLeft(2, '0');
+    return '$anio-$mes-$dia';
+  }
+
+  static List<String> normalizarBloquesSede(dynamic bloques_crudos) {
+    final resultado = <String>[];
+
+    void agregarElemento(dynamic elemento) {
+      if (elemento == null) return;
+      if (elemento is Iterable) {
+        for (final item in elemento) {
+          agregarElemento(item);
+        }
+        return;
+      }
+
+      final texto = elemento.toString().trim();
+      if (texto.isEmpty) return;
+
+      if (texto.startsWith('[') && texto.endsWith(']')) {
+        try {
+          final decodificado = jsonDecode(texto);
+          if (decodificado is List) {
+            agregarElemento(decodificado);
+            return;
+          }
+        } catch (_) {
+          final interior = texto.substring(1, texto.length - 1).trim();
+          if (interior.isNotEmpty) {
+            for (final parte in interior.split(',')) {
+              agregarElemento(parte);
+            }
+          }
+          return;
+        }
+      }
+
+      if (texto.contains(',') && !texto.startsWith('"')) {
+        for (final parte in texto.split(',')) {
+          agregarElemento(parte);
+        }
+        return;
+      }
+
+      var limpio = texto
+          .replaceAll(RegExp(r'''^[\[\]"'\s]+'''), '')
+          .replaceAll(RegExp(r'''[\[\]"'\s]+$'''), '')
+          .trim();
+      if (limpio.isNotEmpty && !resultado.contains(limpio)) {
+        resultado.add(limpio);
+      }
+    }
+
+    agregarElemento(bloques_crudos);
+    return resultado;
+  }
+
+  static Map<String, dynamic> normalizarLugarPractica(
+    Map<String, dynamic> mapa,
+  ) {
+    final id_raw = mapa['id'] ?? mapa['lugar_practica_id'];
+    final id_num = id_raw is int ? id_raw : int.tryParse('${id_raw ?? ''}');
+    final radio_raw = mapa['radio_tolerancia_m'] ??
+        mapa['radioToleranciaM'] ??
+        mapa['radio_metros'];
+    final radio_m =
+        double.tryParse('${radio_raw ?? ''}') ?? RADIO_MINIMO_OPERATIVO_M;
+    final bloques = normalizarBloquesSede(mapa['bloques']);
+
+    return <String, dynamic>{
+      ...mapa,
+      'id': ?id_num,
+      'nombre': (mapa['nombre'] ?? 'Sede institucional').toString().trim(),
+      'direccion': (mapa['direccion'] ?? '').toString().trim(),
+      'latitud': double.tryParse('${mapa['latitud'] ?? ''}') ?? -16.500054,
+      'longitud': double.tryParse('${mapa['longitud'] ?? ''}') ?? -68.173455,
+      'radio_tolerancia_m': radio_m,
+      'bloques': bloques,
+    };
+  }
+
+  static bool esSedeRotativa(Map<String, dynamic>? lugar) {
+    if (lugar == null) return false;
+    final nombre_lower = (lugar['nombre'] ?? '').toString().toLowerCase();
+    final id_lugar = lugar['id'] is int
+        ? lugar['id'] as int
+        : int.tryParse('${lugar['id'] ?? ''}');
+    final radio_raw = lugar['radio_tolerancia_m'] ??
+        lugar['radioToleranciaM'] ??
+        lugar['radio_metros'];
+    final radio_crudo = double.tryParse('${radio_raw ?? ''}');
+    return id_lugar == 2 ||
+        nombre_lower.contains('rotativa') ||
+        nombre_lower.contains('sucursales') ||
+        radio_crudo == 0;
+  }
 
   Future<String?> _obtenerToken() async {
     final preferencias = await SharedPreferences.getInstance();
@@ -169,11 +292,47 @@ class AsistenciaRepositorio {
     );
   }
 
+  Future<Resultado<List<Map<String, dynamic>>>> obtenerLugaresPractica() async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final cabeceras = await _cabeceras();
+      final respuesta = await cliente_http
+          .get(
+            Uri.parse('${ApiConstantes.RUTA_BASE}/api/lugares-practica'),
+            headers: cabeceras,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (respuesta.statusCode != 200) {
+        final error = ErrorBumand.desdeRespuesta(respuesta);
+        return Resultado.desdeErrorBumand(error);
+      }
+
+      final decodificado = jsonDecode(respuesta.body);
+      if (decodificado is List) {
+        final sedes = decodificado
+            .whereType<Map>()
+            .map((m) => normalizarLugarPractica(Map<String, dynamic>.from(m)))
+            .toList();
+        return Resultado.exitoso(sedes);
+      }
+      return Resultado.exitoso(<Map<String, dynamic>>[]);
+    } catch (_) {
+      final error = ErrorBumand.conexionOffline(
+        ruta: '/api/lugares-practica',
+        metodo: 'GET',
+      );
+      return Resultado.desdeErrorBumand(error);
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
   bool validarGeocerca({
     required Position posicion,
     required double latitud_destino,
     required double longitud_destino,
-    double radio_tolerancia_m = 150.0,
+    double radio_tolerancia_m = RADIO_MINIMO_OPERATIVO_M,
   }) {
     if (posicion.isMocked) return false;
     final distancia_m = Geolocator.distanceBetween(
@@ -182,9 +341,12 @@ class AsistenciaRepositorio {
       latitud_destino,
       longitud_destino,
     );
-    final radio_efectivo = radio_tolerancia_m < 150.0 ? 150.0 : radio_tolerancia_m;
-    final margen = posicion.accuracy.clamp(0.0, 120.0);
-    return distancia_m <= (radio_efectivo + margen);
+    // Fórmula unificada 1:1 con bumand-backend: max(radio, 80) + clamp(precision, 0, 50)
+    final radio_efectivo = calcularRadioEfectivo(
+      radio_tolerancia_m: radio_tolerancia_m,
+      precision_gps: posicion.accuracy,
+    );
+    return distancia_m <= radio_efectivo;
   }
 
   Map<String, dynamic> _cuerpoUbicacion(
@@ -192,6 +354,7 @@ class AsistenciaRepositorio {
     String tipo, {
     int? evento_id,
     int? lugar_practica_id,
+    String? bloque,
   }) {
     final mapa = <String, dynamic>{
       "latitud": posicion.latitude,
@@ -206,6 +369,9 @@ class AsistenciaRepositorio {
     if (lugar_practica_id != null) {
       mapa["lugar_practica_id"] = lugar_practica_id;
     }
+    if (bloque != null && bloque.trim().isNotEmpty) {
+      mapa["bloque"] = bloque.trim();
+    }
     return mapa;
   }
 
@@ -214,6 +380,7 @@ class AsistenciaRepositorio {
     Position posicion, {
     int? evento_id,
     int? lugar_practica_id,
+    String? bloque,
   }) async {
     final cliente_http = _obtenerCliente();
     final cuerpo = _cuerpoUbicacion(
@@ -221,6 +388,7 @@ class AsistenciaRepositorio {
       tipo,
       evento_id: evento_id,
       lugar_practica_id: lugar_practica_id,
+      bloque: bloque,
     );
     final ruta = ApiConstantes.PUNTO_ASISTENCIA_INGRESO;
 
@@ -265,6 +433,7 @@ class AsistenciaRepositorio {
     Position posicion, {
     int? evento_id,
     int? lugar_practica_id,
+    String? bloque,
   }) async {
     final cliente_http = _obtenerCliente();
     final cuerpo = _cuerpoUbicacion(
@@ -272,6 +441,7 @@ class AsistenciaRepositorio {
       tipo,
       evento_id: evento_id,
       lugar_practica_id: lugar_practica_id,
+      bloque: bloque,
     );
     final ruta = ApiConstantes.PUNTO_ASISTENCIA_SALIDA;
 

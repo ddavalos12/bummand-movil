@@ -69,12 +69,30 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
   @override
   FutureOr<void> build() {}
 
+  String? _resolverBloque(
+    Map<String, dynamic>? lugar,
+    String? bloque_explicito,
+  ) {
+    if (bloque_explicito != null && bloque_explicito.trim().isNotEmpty) {
+      return bloque_explicito.trim();
+    }
+    final bloque_directo = lugar?['bloque']?.toString().trim();
+    if (bloque_directo != null && bloque_directo.isNotEmpty) {
+      return bloque_directo;
+    }
+    final bloques = AsistenciaRepositorio.normalizarBloquesSede(
+      lugar?['bloques'],
+    );
+    return bloques.isNotEmpty ? bloques.first : null;
+  }
+
   Future<String?> registrarIngreso(
     String tipo, {
     Position? posicion,
     Map<String, dynamic>? lugar,
     int? evento_id,
     int? lugar_practica_id,
+    String? bloque,
   }) async {
     state = const AsyncLoading();
     try {
@@ -87,11 +105,13 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
           (lugar?["id"] is int
               ? lugar!["id"] as int
               : int.tryParse((lugar?["id"] ?? lugar?["lugar_practica_id"] ?? '').toString()));
+      final bloque_efectivo = _resolverBloque(lugar, bloque);
       final res = await _repo.registrarIngreso(
         tipo,
         pos,
         evento_id: evento_id,
         lugar_practica_id: id_lugar,
+        bloque: bloque_efectivo,
       );
       if (res.exito || res.error_bumand?.fueEncolado == true) {
         ref.invalidate(historial_asistencia_proveedor);
@@ -120,6 +140,7 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
     Map<String, dynamic>? lugar,
     int? evento_id,
     int? lugar_practica_id,
+    String? bloque,
   }) async {
     state = const AsyncLoading();
     try {
@@ -132,11 +153,13 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
           (lugar?["id"] is int
               ? lugar!["id"] as int
               : int.tryParse((lugar?["id"] ?? lugar?["lugar_practica_id"] ?? '').toString()));
+      final bloque_efectivo = _resolverBloque(lugar, bloque);
       final res = await _repo.registrarSalida(
         tipo,
         pos,
         evento_id: evento_id,
         lugar_practica_id: id_lugar,
+        bloque: bloque_efectivo,
       );
       if (res.exito || res.error_bumand?.fueEncolado == true) {
         ref.invalidate(historial_asistencia_proveedor);

@@ -27,21 +27,104 @@ void main() {
       );
     }
 
+    test('fórmula unificada: max(radio, 80) + clamp(precision, 0, 50)', () {
+      expect(AsistenciaRepositorio.RADIO_MINIMO_OPERATIVO_M, 80.0);
+      expect(AsistenciaRepositorio.MARGEN_GPS_MAXIMO_M, 50.0);
+
+      expect(AsistenciaRepositorio.calcularRadioBase(50.0), 80.0);
+      expect(AsistenciaRepositorio.calcularRadioBase(60.0), 80.0);
+      expect(AsistenciaRepositorio.calcularRadioBase(80.0), 80.0);
+      expect(AsistenciaRepositorio.calcularRadioBase(120.0), 120.0);
+
+      expect(AsistenciaRepositorio.calcularMargenGps(-5.0), 0.0);
+      expect(AsistenciaRepositorio.calcularMargenGps(15.0), 15.0);
+      expect(AsistenciaRepositorio.calcularMargenGps(50.0), 50.0);
+      expect(AsistenciaRepositorio.calcularMargenGps(120.0), 50.0);
+
+      expect(
+        AsistenciaRepositorio.calcularRadioEfectivo(
+          radio_tolerancia_m: 60.0,
+          precision_gps: 10.0,
+        ),
+        90.0,
+      );
+      expect(
+        AsistenciaRepositorio.calcularRadioEfectivo(
+          radio_tolerancia_m: 60.0,
+          precision_gps: 120.0,
+        ),
+        130.0,
+      );
+      expect(
+        AsistenciaRepositorio.calcularRadioEfectivo(
+          radio_tolerancia_m: 100.0,
+          precision_gps: 25.0,
+        ),
+        125.0,
+      );
+    });
+
     test('validarGeocerca retorna true cuando esta dentro del radio de tolerancia', () {
-      // Coordenadas idénticas
       final pos = crearPosicion(latitud: -16.5000, longitud: -68.1500);
       final resultado = repo.validarGeocerca(
         posicion: pos,
         latitud_destino: -16.5000,
         longitud_destino: -68.1500,
-        radio_tolerancia_m: 100,
+        radio_tolerancia_m: 60,
       );
 
       expect(resultado, isTrue);
     });
 
+    test('validarGeocerca aplica piso 80m y tope 50m de precisión (rechaza 145m con radio 60m y precisión 120m)', () {
+      // ~120 m al norte (~0.00108 grados de latitud) -> dentro de 80 + 50 = 130 m
+      final pos_en_rango = crearPosicion(
+        latitud: -16.49892,
+        longitud: -68.1500,
+        precision: 120.0,
+      );
+      final dist_en_rango = repo.calcularDistancia(
+        posicion: pos_en_rango,
+        latitud_destino: -16.5000,
+        longitud_destino: -68.1500,
+      );
+      expect(dist_en_rango, greaterThan(110.0));
+      expect(dist_en_rango, lessThan(130.0));
+      expect(
+        repo.validarGeocerca(
+          posicion: pos_en_rango,
+          latitud_destino: -16.5000,
+          longitud_destino: -68.1500,
+          radio_tolerancia_m: 60.0,
+        ),
+        isTrue,
+      );
+
+      // ~145 m al norte (~0.00131 grados de latitud) -> fuera de 130 m (aunque antes el piso 150+120=270 lo aprobaba)
+      final pos_fuera = crearPosicion(
+        latitud: -16.49869,
+        longitud: -68.1500,
+        precision: 120.0,
+      );
+      final dist_fuera = repo.calcularDistancia(
+        posicion: pos_fuera,
+        latitud_destino: -16.5000,
+        longitud_destino: -68.1500,
+      );
+      expect(dist_fuera, greaterThan(135.0));
+      expect(dist_fuera, lessThan(160.0));
+      expect(
+        repo.validarGeocerca(
+          posicion: pos_fuera,
+          latitud_destino: -16.5000,
+          longitud_destino: -68.1500,
+          radio_tolerancia_m: 60.0,
+        ),
+        isFalse,
+      );
+    });
+
     test('validarGeocerca retorna false cuando la ubicacion esta fuera de rango', () {
-      // Ubicación muy lejana (e.g. 50 km de diferencia)
       final pos = crearPosicion(latitud: -16.2000, longitud: -68.1500);
       final resultado = repo.validarGeocerca(
         posicion: pos,
@@ -78,6 +161,44 @@ void main() {
       );
 
       expect(distancia, greaterThan(0));
+    });
+
+    test('normalizarBloquesSede limpia cadenas JSON serializadas como ["Agencia Rotativa"]', () {
+      expect(
+        AsistenciaRepositorio.normalizarBloquesSede('["Agencia Rotativa"]'),
+        equals(['Agencia Rotativa']),
+      );
+      expect(
+        AsistenciaRepositorio.normalizarBloquesSede(['["Agencia Rotativa"]']),
+        equals(['Agencia Rotativa']),
+      );
+      expect(
+        AsistenciaRepositorio.normalizarBloquesSede('Bloque A, Bloque B'),
+        equals(['Bloque A', 'Bloque B']),
+      );
+      expect(
+        AsistenciaRepositorio.normalizarBloquesSede(['Bloque A', 'Bloque B']),
+        equals(['Bloque A', 'Bloque B']),
+      );
+      expect(
+        AsistenciaRepositorio.normalizarBloquesSede(null),
+        isEmpty,
+      );
+    });
+
+    test('obtenerFechaHoyBoliviaIso convierte correctamente desde UTC-4', () {
+      expect(
+        AsistenciaRepositorio.obtenerFechaHoyBoliviaIso(
+          DateTime.utc(2026, 12, 23, 2, 30),
+        ),
+        equals('2026-12-22'),
+      );
+      expect(
+        AsistenciaRepositorio.obtenerFechaHoyBoliviaIso(
+          DateTime.utc(2026, 12, 23, 4, 0),
+        ),
+        equals('2026-12-23'),
+      );
     });
   });
 }
