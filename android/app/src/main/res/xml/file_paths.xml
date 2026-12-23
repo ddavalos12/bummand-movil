@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path
+        name="descargas_publicas_bumand"
+        path="Download/BUMAND/" />
+    <external-files-path
+        name="descargas_app_bumand"
+        path="Download/BUMAND/" />
+    <external-files-path
+        name="descargas_app_raiz"
+        path="Download/" />
+    <cache-path
+        name="cache_descargas_bumand"
+        path="." />
+</paths>

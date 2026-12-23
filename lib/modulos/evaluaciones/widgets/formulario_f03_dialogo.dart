@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -15,14 +16,43 @@ import '../repositorios/evaluaciones-repositorio.dart';
 import 'avisos-modal-evaluacion.dart';
 import 'botones-accion-evaluacion.dart';
 
+class _ResultadoGuardadoF03 {
+  final bool exito;
+  final bool ya_estaba_registrado;
+  final String? mensaje_error;
+
+  const _ResultadoGuardadoF03({
+    required this.exito,
+    this.ya_estaba_registrado = false,
+    this.mensaje_error,
+  });
+}
+
 class FormularioF03Dialogo extends ConsumerStatefulWidget {
   final String nombre_becario;
   final int? becario_id;
+  final http.Client? cliente_http;
+  final Future<ResultadoDescargaArchivo> Function(
+    List<int> bytes,
+    String nombre_archivo, {
+    String? mime_type,
+  })? guardar_archivo_descarga;
+  final Future<bool> Function(String uri, String mime_type)?
+      abrir_archivo_descarga;
+  final Future<bool> Function(
+    String uri,
+    String nombre_archivo,
+    String mime_type,
+  )? compartir_archivo_descarga;
 
   const FormularioF03Dialogo({
     super.key,
     this.nombre_becario = "Becario",
     this.becario_id,
+    this.cliente_http,
+    this.guardar_archivo_descarga,
+    this.abrir_archivo_descarga,
+    this.compartir_archivo_descarga,
   });
 
   static void mostrar(
@@ -47,6 +77,8 @@ class FormularioF03Dialogo extends ConsumerStatefulWidget {
 }
 
 class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
+  static const Duration _TIMEOUT_SERVIDOR_F03 = Duration(seconds: 30);
+
   final _clave_form = GlobalKey<FormState>();
 
   final _pastor_nombre_ctrl = TextEditingController();
@@ -77,6 +109,9 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   bool _declara_veridico = false;
   String? _mensaje_error;
   String? _mensaje_exito;
+  ResultadoDescargaArchivo? _pdf_descargado;
+  String? _aviso_sincronizacion_pdf;
+  String? _aviso_accion_pdf;
   bool _enviando = false;
   bool _exportando_pdf = false;
   bool _subiendo_firmado = false;
@@ -104,7 +139,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   Future<void> _cargarEstadoYDocumentoF03() async {
     final usuario = ref.read(autenticacion_proveedor).usuario;
     final id_consulta = widget.becario_id ?? usuario?.becario_id ?? usuario?.id;
-    final repo = EvaluacionesRepositorio();
+    final repo = EvaluacionesRepositorio(cliente: widget.cliente_http);
     final res = await repo.obtenerFormularioF03Becario(becario_id: id_consulta);
     if (!mounted || !res.exito || res.datos == null) return;
 
@@ -222,7 +257,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
   Future<void> _cargarIglesias() async {
     setState(() => _cargando_iglesias = true);
-    final repo = EvaluacionesRepositorio();
+    final repo = EvaluacionesRepositorio(cliente: widget.cliente_http);
     final res = await repo.obtenerIglesias();
     if (!mounted) return;
     setState(() {
@@ -278,33 +313,37 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     super.dispose();
   }
 
-  Future<void> _enviarRecepcion() async {
-    if (_pastor_nombre_ctrl.text.trim().isEmpty ||
-        _pastor_correo_ctrl.text.trim().isEmpty) {
-      const msg = "Completa el nombre y correo del pastor antes de enviar.";
-      setState(() {
-        _mensaje_error = msg;
-        _mensaje_exito = null;
-      });
-      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
-      return;
+  bool _esEstadoYaEnviadoActualmente() {
+    if (_enviado_exitosamente) return true;
+    String estado_servidor = 'pendiente';
+    final datos_consolidados =
+        ref.read(evaluacion_consolidada_proveedor).asData?.value.datos;
+    if (datos_consolidados != null) {
+      for (final mod in datos_consolidados.desglose_modulos) {
+        if (mod.modulo_id == 1) {
+          if (mod.estado.trim().isNotEmpty) {
+            estado_servidor = mod.estado.trim().toLowerCase();
+          }
+          break;
+        }
+      }
     }
+    final estado_efectivo = _estado_f03_remoto ?? estado_servidor;
+    final es_observado = estado_efectivo.contains('observ');
+    return !es_observado &&
+        estado_efectivo != 'pendiente' &&
+        estado_efectivo != 'borrador';
+  }
 
-    if (!_declara_veridico) {
-      const msg = "Debes marcar la casilla de declaración jurada de veracidad.";
-      setState(() {
-        _mensaje_error = msg;
-        _mensaje_exito = null;
-      });
-      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
-      return;
+  Future<_ResultadoGuardadoF03> _guardarFormularioEnServidor({
+    bool silencioso = false,
+  }) async {
+    if (silencioso && _esEstadoYaEnviadoActualmente()) {
+      return const _ResultadoGuardadoF03(
+        exito: true,
+        ya_estaba_registrado: true,
+      );
     }
-
-    setState(() {
-      _mensaje_error = null;
-      _mensaje_exito = null;
-      _enviando = true;
-    });
 
     final auth = ref.read(autenticacion_proveedor);
     final usuario = auth.usuario;
@@ -315,16 +354,12 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         usuario?.id ??
         preferencias.getInt('usuario_id');
     if (id_becario_nullable == null || id_becario_nullable <= 0) {
-      if (mounted) {
-        const msg = "Sesión no válida para enviar el formulario.";
-        setState(() {
-          _enviando = false;
-          _mensaje_error = msg;
-        });
-        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
-      }
-      return;
+      return const _ResultadoGuardadoF03(
+        exito: false,
+        mensaje_error: "Sesión no válida para guardar el formulario.",
+      );
     }
+
     final int id_becario_real = id_becario_nullable;
     final String nombre_becario_real = _becario_nombre_ctrl.text.trim().isNotEmpty
         ? _becario_nombre_ctrl.text.trim()
@@ -340,9 +375,11 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       ci_becario_real: ci_becario_real,
     );
 
+    final cliente = widget.cliente_http ?? http.Client();
+    final debe_cerrar_cliente = widget.cliente_http == null;
+
     try {
       final token = preferencias.getString('token');
-
       final cabeceras = {
         "Content-Type": "application/json",
         if (token != null) "Authorization": "Bearer $token",
@@ -350,70 +387,134 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
       final url_primaria =
           '${ApiConstantes.RUTA_BASE}/api/evaluaciones/f03/becario/$id_becario_real';
-      var respuesta = await http
+      var respuesta = await cliente
           .post(
             Uri.parse(url_primaria),
             headers: cabeceras,
             body: jsonEncode(cuerpo),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(_TIMEOUT_SERVIDOR_F03);
 
       if (respuesta.statusCode == 404) {
         final url_secundaria =
             '${ApiConstantes.RUTA_BASE}/api/evaluaciones/receptor/f03';
-        respuesta = await http
+        respuesta = await cliente
             .post(
               Uri.parse(url_secundaria),
               headers: cabeceras,
               body: jsonEncode(cuerpo),
             )
-            .timeout(const Duration(seconds: 5));
+            .timeout(_TIMEOUT_SERVIDOR_F03);
       }
 
-      if (respuesta.statusCode != 200 && respuesta.statusCode != 201) {
-        String mensaje_servidor = "No se pudo registrar el Formulario F-03.";
-        try {
-          final error_json = jsonDecode(respuesta.body);
-          if (error_json is Map && error_json['message'] != null) {
-            mensaje_servidor = error_json['message'].toString();
-          }
-        } catch (_) {}
+      if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+        if (mounted) {
+          setState(() {
+            _enviado_exitosamente = true;
+            _estado_f03_remoto = 'en_revision_administracion';
+          });
+          ref.invalidate(evaluacion_consolidada_proveedor);
+        }
+        return const _ResultadoGuardadoF03(exito: true);
+      }
 
-        if (!mounted) return;
-        setState(() {
-          _enviando = false;
-          _mensaje_error = "Error del servidor: $mensaje_servidor";
-          _mensaje_exito = null;
-        });
-
-        mostrarAvisoSobreModal(
-          context,
-          mensaje: "Error (${respuesta.statusCode}): $mensaje_servidor",
-          es_error: true,
+      if (silencioso && respuesta.statusCode == 409) {
+        if (mounted) {
+          setState(() {
+            _enviado_exitosamente = true;
+            _estado_f03_remoto = 'en_revision_administracion';
+          });
+          ref.invalidate(evaluacion_consolidada_proveedor);
+        }
+        return const _ResultadoGuardadoF03(
+          exito: true,
+          ya_estaba_registrado: true,
         );
-        return;
       }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _enviando = false;
-        _mensaje_error = "Error de red al conectar con el servidor.";
-        _mensaje_exito = null;
-      });
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: "Error de conexión: No se pudo enviar el Formulario F-03.",
-        es_error: true,
+
+      String mensaje_servidor = "No se pudo registrar el Formulario F-03.";
+      try {
+        final error_json = jsonDecode(respuesta.body);
+        if (error_json is Map && error_json['message'] != null) {
+          mensaje_servidor = error_json['message'].toString();
+        }
+      } catch (_) {}
+
+      return _ResultadoGuardadoF03(
+        exito: false,
+        mensaje_error:
+            "Error del servidor (${respuesta.statusCode}): $mensaje_servidor",
       );
+    } on TimeoutException {
+      return const _ResultadoGuardadoF03(
+        exito: false,
+        mensaje_error:
+            "El servidor tardó demasiado en responder. Verifica tu conexión e intenta nuevamente.",
+      );
+    } catch (_) {
+      return const _ResultadoGuardadoF03(
+        exito: false,
+        mensaje_error: "Error de red al conectar con el servidor.",
+      );
+    } finally {
+      if (debe_cerrar_cliente) {
+        cliente.close();
+      }
+    }
+  }
+
+  Future<void> _enviarRecepcion() async {
+    if (_pastor_nombre_ctrl.text.trim().isEmpty ||
+        _pastor_correo_ctrl.text.trim().isEmpty) {
+      setState(() {
+        _mensaje_error =
+            "Completa el nombre y correo del pastor antes de enviar.";
+        _mensaje_exito = null;
+        _pdf_descargado = null;
+        _aviso_sincronizacion_pdf = null;
+        _aviso_accion_pdf = null;
+      });
       return;
     }
 
+    if (!_declara_veridico) {
+      setState(() {
+        _mensaje_error =
+            "Debes marcar la casilla de declaración jurada de veracidad.";
+        _mensaje_exito = null;
+        _pdf_descargado = null;
+        _aviso_sincronizacion_pdf = null;
+        _aviso_accion_pdf = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _mensaje_error = null;
+      _mensaje_exito = null;
+      _pdf_descargado = null;
+      _aviso_sincronizacion_pdf = null;
+      _aviso_accion_pdf = null;
+      _enviando = true;
+    });
+
+    final resultado = await _guardarFormularioEnServidor(silencioso: false);
     if (!mounted) return;
+
+    if (!resultado.exito) {
+      setState(() {
+        _enviando = false;
+        _mensaje_error =
+            resultado.mensaje_error ?? "No se pudo enviar el Formulario F-03.";
+        _mensaje_exito = null;
+      });
+      return;
+    }
+
     setState(() {
       _enviando = false;
       _enviado_exitosamente = true;
     });
-    ref.invalidate(evaluacion_consolidada_proveedor);
     Navigator.of(context).pop();
 
     mostrarAvisoSobreModal(
@@ -446,6 +547,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
           : _pastor_nombre_ctrl.text.trim(),
       "declara_ci": _declara_ci_ctrl.text.trim(),
       "declara_conforme": _declara_veridico,
+      "declara_aceptada": _declara_veridico,
       "estado": "en_revision",
       "convalidado": false,
       "campos_formulario": {
@@ -477,35 +579,73 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
             : _pastor_nombre_ctrl.text.trim(),
         "declara_ci": _declara_ci_ctrl.text.trim(),
         "declara_conforme": _declara_veridico,
+        "declara_aceptada": _declara_veridico,
       },
       "observaciones": _opinion_ctrl.text.trim(),
     };
   }
 
+  Future<void> _abrirPdfDescargado() async {
+    final pdf = _pdf_descargado;
+    if (pdf == null || pdf.uri == null || pdf.uri!.isEmpty) return;
+    final funcion_abrir =
+        widget.abrir_archivo_descarga ?? abrirArchivoDescargado;
+    final abierto = await funcion_abrir(pdf.uri!, pdf.mime_type);
+    if (!mounted) return;
+    setState(() {
+      _aviso_accion_pdf = abierto
+          ? null
+          : "No se encontró una aplicación para abrir PDF. Usa 'Compartir' o ábrelo desde ${pdf.ruta_visible ?? 'Descargas/BUMAND'}.";
+    });
+  }
+
+  Future<void> _compartirPdfDescargado() async {
+    final pdf = _pdf_descargado;
+    if (pdf == null || pdf.uri == null || pdf.uri!.isEmpty) return;
+    final funcion_compartir =
+        widget.compartir_archivo_descarga ?? compartirArchivoDescargado;
+    final compartido = await funcion_compartir(
+      pdf.uri!,
+      pdf.nombre_archivo,
+      pdf.mime_type,
+    );
+    if (!mounted) return;
+    setState(() {
+      _aviso_accion_pdf = compartido
+          ? null
+          : "No se pudo abrir el menú de compartir. El archivo sigue disponible en ${pdf.ruta_visible ?? 'Descargas/BUMAND'}.";
+    });
+  }
+
   Future<void> _exportarPdf() async {
     if (_pastor_nombre_ctrl.text.trim().isEmpty) {
-      const msg = "Completa el nombre del pastor antes de exportar el PDF.";
       setState(() {
-        _mensaje_error = msg;
+        _mensaje_error =
+            "Completa el nombre del pastor antes de exportar el PDF.";
         _mensaje_exito = null;
+        _pdf_descargado = null;
+        _aviso_sincronizacion_pdf = null;
+        _aviso_accion_pdf = null;
       });
-      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
       return;
     }
 
     setState(() {
       _mensaje_error = null;
       _mensaje_exito = null;
+      _pdf_descargado = null;
+      _aviso_sincronizacion_pdf = null;
+      _aviso_accion_pdf = null;
       _exportando_pdf = true;
     });
 
-    mostrarAvisoSobreModal(
-      context,
-      mensaje: "Generando copia oficial del Formulario F-03 en PDF...",
-      duracion: const Duration(seconds: 2),
-    );
-
     try {
+      final res_guardado = await _guardarFormularioEnServidor(silencioso: true);
+      final String? motivo_sin_sincronizar = res_guardado.exito
+          ? null
+          : (res_guardado.mensaje_error ??
+                "No se pudieron guardar las respuestas en el servidor.");
+
       final auth = ref.read(autenticacion_proveedor);
       final usuario = auth.usuario;
       final preferencias = await SharedPreferences.getInstance();
@@ -532,7 +672,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         ci_becario_real: ci_becario_real,
       );
 
-      final repo = EvaluacionesRepositorio();
+      final repo = EvaluacionesRepositorio(cliente: widget.cliente_http);
       final resultado = await repo.exportarPdfF03(
         cuerpo: cuerpo,
         becario_id: id_becario,
@@ -546,44 +686,51 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
       final nombre_limpio = nombre_becario_real.replaceAll(RegExp(r'\s+'), '_');
       final nombre_archivo = "Formulario_F03_$nombre_limpio.pdf";
-      final ruta_guardada = await guardarBytesPdfConRuta(
+      final funcion_guardar =
+          widget.guardar_archivo_descarga ?? guardarArchivoEnDescargas;
+      final res_descarga = await funcion_guardar(
         resultado.datos!,
         nombre_archivo,
+        mime_type: 'application/pdf',
       );
 
       if (!mounted) return;
-      setState(() => _exportando_pdf = false);
 
-      if (ruta_guardada == null) {
-        const msg = "No se pudo guardar el archivo PDF en el dispositivo.";
+      if (!res_descarga.exito ||
+          res_descarga.uri == null ||
+          res_descarga.uri!.isEmpty) {
         setState(() {
-          _mensaje_error = msg;
+          _exportando_pdf = false;
+          _mensaje_error =
+              res_descarga.error ??
+              "No se pudo guardar el archivo PDF en Descargas/BUMAND.";
           _mensaje_exito = null;
         });
-        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
         return;
       }
 
-      final msg_pdf =
-          "PDF guardado ($nombre_archivo). Imprímelo para firma y sello de tu iglesia y luego súbelo en la Sección IV.";
-      setState(() {
-        _mensaje_error = null;
-        _mensaje_exito = msg_pdf;
-      });
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: "✓ $msg_pdf",
-        duracion: const Duration(seconds: 5),
-      );
-    } catch (e) {
+      final funcion_abrir =
+          widget.abrir_archivo_descarga ?? abrirArchivoDescargado;
+      await funcion_abrir(res_descarga.uri!, res_descarga.mime_type);
+
       if (!mounted) return;
-      final msg = "Error al generar PDF: $e";
       setState(() {
         _exportando_pdf = false;
-        _mensaje_error = msg;
+        _mensaje_error = null;
         _mensaje_exito = null;
+        _pdf_descargado = res_descarga;
+        _aviso_sincronizacion_pdf = motivo_sin_sincronizar;
+        _aviso_accion_pdf = null;
       });
-      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _exportando_pdf = false;
+        _mensaje_error = "Error al generar PDF: $e";
+        _mensaje_exito = null;
+        _pdf_descargado = null;
+        _aviso_sincronizacion_pdf = null;
+      });
     }
   }
 
@@ -591,6 +738,9 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     setState(() {
       _mensaje_error = null;
       _mensaje_exito = null;
+      _pdf_descargado = null;
+      _aviso_sincronizacion_pdf = null;
+      _aviso_accion_pdf = null;
       _subiendo_firmado = true;
     });
 
@@ -615,7 +765,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       final usuario = auth.usuario;
       final id_becario = widget.becario_id ?? usuario?.becario_id ?? usuario?.id;
 
-      final repo = EvaluacionesRepositorio();
+      final repo = EvaluacionesRepositorio(cliente: widget.cliente_http);
       final resultado = await repo.subirDocumentoFirmadoF03(
         becario_id: id_becario,
         bytes: bytes,
@@ -625,13 +775,12 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       if (!mounted) return;
 
       if (!resultado.exito) {
-        final msg = resultado.error ?? "No se pudo subir el formulario firmado.";
         setState(() {
           _subiendo_firmado = false;
-          _mensaje_error = msg;
+          _mensaje_error =
+              resultado.error ?? "No se pudo subir el formulario firmado.";
           _mensaje_exito = null;
         });
-        mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
         return;
       }
 
@@ -643,30 +792,21 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
               'nombre': archivo_elegido.name,
             };
 
-      final msg_subida =
-          "Formulario F-03 firmado y sellado (${archivo_elegido.name}) subido correctamente.";
       setState(() {
         _subiendo_firmado = false;
         _documento_firmado = doc_meta;
         _mensaje_error = null;
-        _mensaje_exito = msg_subida;
+        _mensaje_exito =
+            "Formulario F-03 firmado y sellado (${archivo_elegido.name}) subido correctamente.";
       });
       ref.invalidate(evaluacion_consolidada_proveedor);
-
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: "✓ $msg_subida",
-        duracion: const Duration(seconds: 4),
-      );
     } catch (e) {
       if (!mounted) return;
-      final msg = "Error al subir el documento firmado: $e";
       setState(() {
         _subiendo_firmado = false;
-        _mensaje_error = msg;
+        _mensaje_error = "Error al subir el documento firmado: $e";
         _mensaje_exito = null;
       });
-      mostrarAvisoSobreModal(context, mensaje: msg, es_error: true);
     }
   }
 
@@ -790,8 +930,13 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                 es_error: true,
                 al_cerrar: () => setState(() => _mensaje_error = null),
               ),
-            ),
-          if (_mensaje_exito != null)
+            )
+          else if (_pdf_descargado != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: _construirTarjetaPdfDescargado(_pdf_descargado!),
+            )
+          else if (_mensaje_exito != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
               child: BannerAvisoModal(
@@ -985,23 +1130,6 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                           ),
                         ],
                       ),
-                    ),
-                  ],
-
-                  if (_mensaje_error != null) ...[
-                    const SizedBox(height: 8),
-                    BannerAvisoModal(
-                      mensaje: _mensaje_error!,
-                      es_error: true,
-                      al_cerrar: () => setState(() => _mensaje_error = null),
-                    ),
-                  ],
-                  if (_mensaje_exito != null) ...[
-                    const SizedBox(height: 8),
-                    BannerAvisoModal(
-                      mensaje: _mensaje_exito!,
-                      es_error: false,
-                      al_cerrar: () => setState(() => _mensaje_exito = null),
                     ),
                   ],
 
@@ -1225,6 +1353,167 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         ],
       ),
       ),
+      ),
+    );
+  }
+
+  Widget _construirTarjetaPdfDescargado(ResultadoDescargaArchivo pdf) {
+    final falta_sincronizar = _aviso_sincronizacion_pdf != null &&
+        _aviso_sincronizacion_pdf!.trim().isNotEmpty;
+    final ruta_texto =
+        pdf.ruta_visible ?? 'Descargas/BUMAND/${pdf.nombre_archivo}';
+    final color_fondo = falta_sincronizar
+        ? const Color(0xFFFFFBEB)
+        : const Color(0xFFECFDF5);
+    final color_borde = falta_sincronizar
+        ? const Color(0xFFF59E0B)
+        : const Color(0xFF86EFAC);
+    final color_titulo = falta_sincronizar
+        ? const Color(0xFF92400E)
+        : const Color(0xFF065F46);
+    final color_detalle = falta_sincronizar
+        ? const Color(0xFFB45309)
+        : const Color(0xFF047857);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color_fondo,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color_borde),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                falta_sincronizar
+                    ? Icons.warning_amber_rounded
+                    : Icons.check_circle_outline_rounded,
+                size: 20,
+                color: color_titulo,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      falta_sincronizar
+                          ? "PDF guardado · Falta sincronizar con el servidor"
+                          : "Respuestas guardadas y PDF descargado",
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: color_titulo,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "Ubicación: $ruta_texto",
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: color_detalle,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      falta_sincronizar
+                          ? "${_aviso_sincronizacion_pdf!} Pulsa 'Enviar Formulario a Recepción' cuando tengas conexión."
+                          : "Imprímelo para firma y sello de tu iglesia y luego súbelo en la Sección IV.",
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: color_detalle,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () => setState(() {
+                  _pdf_descargado = null;
+                  _aviso_sincronizacion_pdf = null;
+                  _aviso_accion_pdf = null;
+                }),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: color_titulo,
+                ),
+              ),
+            ],
+          ),
+          if (_aviso_accion_pdf != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _aviso_accion_pdf!,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFB45309),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _abrirPdfDescargado,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: BumandColores.azulMarinoProfundo,
+                    foregroundColor: BumandColores.blancoPuro,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 38),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text(
+                    "Abrir PDF",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _compartirPdfDescargado,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: BumandColores.azulMarinoProfundo,
+                    backgroundColor: BumandColores.blancoPuro,
+                    side: const BorderSide(
+                      color: BumandColores.azulMarinoProfundo,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 38),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.share_rounded, size: 16),
+                  label: const Text(
+                    "Compartir",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
