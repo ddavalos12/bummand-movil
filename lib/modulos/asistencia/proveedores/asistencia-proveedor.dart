@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../../nucleo/servicios/cola-offline-servicio.dart';
 import '../../../nucleo/utilidades/filtro-mentor.dart';
+import '../../../nucleo/utilidades/periodo-bancario.dart';
 import '../../autenticacion/proveedores/autenticacion-proveedor.dart';
 import '../../notificaciones/proveedores/recordatorios-proveedor.dart';
 import '../modelos/orden-confirmacion-modelo.dart';
@@ -415,31 +416,15 @@ final auditoria_asistencia_proveedor = AsyncNotifierProvider<
 final auditoriaAsistenciaProveedor = auditoria_asistencia_proveedor;
 
 class OrdenConfirmacionNotificador extends Notifier<OrdenConfirmacionModelo> {
-  static String _periodoActualTexto() {
-    const meses = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre',
-    ];
-    final ahora = DateTime.now();
-    return '${meses[ahora.month - 1]} ${ahora.year}';
-  }
+  static String periodoActualTexto([DateTime? referencia]) =>
+      PeriodoBancario.periodoTextoActual(referencia);
 
   @override
   OrdenConfirmacionModelo build() {
     return OrdenConfirmacionModelo(
       activa: false,
       confirmada_este_mes: false,
-      periodo: _periodoActualTexto(),
+      periodo: periodoActualTexto(),
       mensaje_admin:
           'Administración central requiere la confirmación mensual de tus datos de contacto.',
     );

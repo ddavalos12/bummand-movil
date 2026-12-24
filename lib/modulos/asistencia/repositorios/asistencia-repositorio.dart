@@ -10,6 +10,7 @@ import '../../../nucleo/errores/error-bumand.dart';
 import '../../../nucleo/servicios/cola-offline-servicio.dart';
 import '../../../nucleo/utilidades/filtro-mentor.dart';
 import '../../../nucleo/utilidades/formato-horas.dart';
+import '../../../nucleo/utilidades/periodo-bancario.dart';
 import '../../../nucleo/utilidades/resultado.dart';
 import '../modelos/registro-auditoria-asistencia-modelo.dart';
 
@@ -832,34 +833,8 @@ class AsistenciaRepositorio {
     }
   }
 
-  static String _mesActualTexto() {
-    const meses = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre',
-    ];
-    final ahora = DateTime.now();
-    var anio = ahora.year;
-    var mes = ahora.month;
-    if (ahora.day >= 24) {
-      if (mes == 12) {
-        anio += 1;
-        mes = 1;
-      } else {
-        mes += 1;
-      }
-    }
-    return '${meses[mes - 1]} $anio';
-  }
+  static String _mesActualTexto([DateTime? referencia]) =>
+      PeriodoBancario.periodoTextoActual(referencia);
 
   /// Consulta el extracto mensual bancario de asistencia desde el backend.
   Future<Resultado<ExtractoMensualAsistencia>> obtenerExtractoMensual({
@@ -1366,22 +1341,13 @@ class ExtractoMensualAsistencia {
       tasa_punt = 100;
     }
 
-    final ahora_dt = DateTime.now();
-    var anio_corte = ahora_dt.year;
-    var mes_corte = ahora_dt.month;
-    if (ahora_dt.day >= 24) {
-      if (mes_corte == 12) {
-        anio_corte += 1;
-        mes_corte = 1;
-      } else {
-        mes_corte += 1;
-      }
-    }
+    final periodo_corte = PeriodoBancario.actual();
+    final anio_corte = periodo_corte.anio;
+    final mes_corte = periodo_corte.mes;
     final mesNom =
-        mapa["mes_nombre"]?.toString() ?? AsistenciaRepositorio._mesActualTexto();
+        mapa["mes_nombre"]?.toString() ?? periodo_corte.etiqueta;
     final mesCorto = mapa["mes_corto"]?.toString() ?? mesNom.split(" ")[0];
-    final mesIdDefecto =
-        '$anio_corte-${mes_corte.toString().padLeft(2, '0')}';
+    final mesIdDefecto = periodo_corte.codigo_iso;
 
     return ExtractoMensualAsistencia(
       mes_id:

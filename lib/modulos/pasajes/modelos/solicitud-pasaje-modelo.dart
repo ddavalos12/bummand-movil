@@ -1,3 +1,4 @@
+import '../../../nucleo/utilidades/periodo-bancario.dart';
 import 'recorrido-modelo.dart';
 
 class SolicitudPasajeModelo {
@@ -39,6 +40,11 @@ class SolicitudPasajeModelo {
   double get multasAsistenciaBs => multas_asistencia_bs;
   double get montoLiquidoPagable => monto_liquido_pagable;
   DateTime? get datosConfirmadosEn => datos_confirmados_en;
+  String get periodo_iso => PeriodoBancario.normalizarAIso(periodo);
+  String get periodo_texto => PeriodoBancario.normalizarATexto(periodo);
+
+  bool coincidePeriodo(String otro_periodo) =>
+      PeriodoBancario.sonEquivalentes(periodo, otro_periodo);
 
   static double _parsearMonto(dynamic valor) {
     if (valor == null) return 0.0;
@@ -90,7 +96,9 @@ class SolicitudPasajeModelo {
       supervisor_id: sup_raw is int
           ? sup_raw
           : int.tryParse(sup_raw?.toString() ?? ''),
-      periodo: json['periodo'] as String,
+      periodo: PeriodoBancario.normalizarAIso(
+        (json['periodo'] ?? '').toString(),
+      ),
       estado: json['estado'] as String,
       monto_total: _parsearMonto(json['monto_total'] ?? json['montoTotal']),
       monto_devolucion: monto_dev,

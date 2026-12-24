@@ -50,17 +50,21 @@ void main() {
       expect(mov_abierto.segundos_dia, equals(0));
     });
 
-    test('aplica corte bancario desde el día 24 en FormatoPasajes.periodoDe', () {
+    test('aplica corte bancario desde el día 25 (ciclo 25..24) en FormatoPasajes.periodoDe', () {
       expect(
-        FormatoPasajes.periodoDe(DateTime(2026, 11, 23)),
+        FormatoPasajes.periodoDe(DateTime(2026, 11, 24)),
         equals('2026-11'),
       );
       expect(
-        FormatoPasajes.periodoDe(DateTime(2026, 11, 24)),
+        FormatoPasajes.periodoDe(DateTime(2026, 11, 25)),
         equals('2026-12'),
       );
       expect(
         FormatoPasajes.periodoDe(DateTime(2026, 12, 24)),
+        equals('2026-12'),
+      );
+      expect(
+        FormatoPasajes.periodoDe(DateTime(2026, 12, 25)),
         equals('2027-01'),
       );
     });

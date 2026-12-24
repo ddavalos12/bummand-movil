@@ -48,7 +48,7 @@ class _AcercaDePantallaState extends ConsumerState<AcercaDePantalla> {
             _construirTresPrincipios(),
             const SizedBox(height: 16),
 
-            // 6. Historia y Trayectoria Institucional (1981 – 2026)
+            // 6. Historia y Trayectoria Institucional (1981 – Presente)
             _construirLineaTiempo(),
             const SizedBox(height: 16),
 
@@ -755,7 +755,7 @@ class _AcercaDePantallaState extends ConsumerState<AcercaDePantalla> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            "Historia y Trayectoria Institucional (1981 – 2026)",
+            "Historia y Trayectoria Institucional (1981 – Presente)",
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.bold,

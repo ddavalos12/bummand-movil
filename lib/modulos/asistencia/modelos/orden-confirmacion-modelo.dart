@@ -1,3 +1,5 @@
+import '../../../nucleo/utilidades/periodo-bancario.dart';
+
 class OrdenConfirmacionModelo {
   final bool activa;
   final bool confirmada_este_mes;
@@ -13,31 +15,15 @@ class OrdenConfirmacionModelo {
     this.fecha_limite,
   });
 
-  static String _periodoActualPorDefecto() {
-    const meses = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre',
-    ];
-    final ahora = DateTime.now();
-    return '${meses[ahora.month - 1]} ${ahora.year}';
-  }
+  static String periodoActualPorDefecto([DateTime? referencia]) =>
+      PeriodoBancario.periodoTextoActual(referencia);
 
   factory OrdenConfirmacionModelo.desdeMapa(Map<String, dynamic> mapa) {
     return OrdenConfirmacionModelo(
       activa: mapa['activa'] == true || mapa['orden_activa'] == true,
       confirmada_este_mes: mapa['confirmada_este_mes'] == true ||
           mapa['confirmado'] == true,
-      periodo: mapa['periodo']?.toString() ?? _periodoActualPorDefecto(),
+      periodo: mapa['periodo']?.toString() ?? periodoActualPorDefecto(),
       mensaje_admin: mapa['mensaje_admin']?.toString() ??
           'La administración central de Diaconía IFD requiere la confirmación mensual de tus datos de contacto.',
       fecha_limite: mapa['fecha_limite'] != null

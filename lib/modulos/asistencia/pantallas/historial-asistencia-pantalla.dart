@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../nucleo/tema/colores.dart';
 import '../../../nucleo/utilidades/filtro-mentor.dart';
 import '../../../nucleo/utilidades/formato-horas.dart';
+import '../../../nucleo/utilidades/periodo-bancario.dart';
 import '../../../widgets-comunes/barra-superior-bumand.dart';
 import '../../../widgets-comunes/cargando-skeleton.dart';
 import '../../../widgets-comunes/error-widget-personalizado.dart';
@@ -13,15 +14,43 @@ import '../../justificaciones/pantallas/solicitar-justificacion-dialogo.dart';
 import '../../justificaciones/servicios/justificaciones-servicio.dart';
 import '../../pasajes/pantallas/detalle-historial-pasaje-pantalla.dart';
 import '../../pasajes/proveedores/pasajes-proveedor.dart';
+import '../../pasajes/utilidades/formato-pasajes.dart';
 import '../proveedores/asistencia-proveedor.dart';
 import '../widgets/auditoria-asistencia-vista.dart';
 import '../widgets/detalle_asistencia_modal.dart';
 import '../repositorios/asistencia-repositorio.dart';
 import 'detalle-extracto-asistencia-pantalla.dart';
 
+class OpcionMesHistorial {
+  final String clave;
+  final String etiqueta;
+
+  const OpcionMesHistorial({
+    required this.clave,
+    required this.etiqueta,
+  });
+}
+
 class HistorialAsistenciaPantalla extends ConsumerStatefulWidget {
   final int indice_inicial;
   const HistorialAsistenciaPantalla({super.key, this.indice_inicial = 0});
+
+  /// Genera las opciones disponibles del filtro de meses usando el corte
+  /// bancario oficial del día 25 (ciclo 25..24, hora Bolivia UTC-4), desde el
+  /// periodo actual (e incluyendo el entrante en día 24 de cierre) hacia atrás
+  /// hasta Marzo 2026 sin colisiones entre años.
+  static List<OpcionMesHistorial> obtenerMesesDisponibles([
+    DateTime? referencia,
+  ]) {
+    final periodos = PeriodoBancario.generarPeriodosDisponibles(
+      referencia: referencia,
+    );
+    return [
+      const OpcionMesHistorial(clave: 'todos', etiqueta: 'Todos los meses'),
+      for (final p in periodos)
+        OpcionMesHistorial(clave: p.codigo_iso, etiqueta: p.etiqueta),
+    ];
+  }
 
   @override
   ConsumerState<HistorialAsistenciaPantalla> createState() =>
@@ -144,33 +173,10 @@ class _HistorialAsistenciaPantallaState
     );
   }
 
-  static List<String> _obtenerMesesDisponibles() {
-    const meses_calendario = [
-      "Enero",
-      "Febrero",
-      "Marzo",
-      "Abril",
-      "Mayo",
-      "Junio",
-      "Julio",
-      "Agosto",
-      "Septiembre",
-      "Octubre",
-      "Noviembre",
-      "Diciembre",
-    ];
-    final ahora = DateTime.now();
-    final lista = <String>["todos"];
-    if (ahora.month < 3) {
-      for (int m = ahora.month; m >= 1; m--) {
-        lista.add(meses_calendario[m - 1]);
-      }
-    }
-    for (int m = 12; m >= 3; m--) {
-      lista.add(meses_calendario[m - 1]);
-    }
-    return lista;
-  }
+  static List<OpcionMesHistorial> _obtenerMesesDisponibles([
+    DateTime? referencia,
+  ]) =>
+      HistorialAsistenciaPantalla.obtenerMesesDisponibles(referencia);
 
   /// Pestaña de asistencias: el becario ve sus extractos; Administrador y
   /// Supervisor ven además la auditoría institucional (paridad con Web).
@@ -240,7 +246,7 @@ class _HistorialAsistenciaPantallaState
             child: TextField(
               controller: _controlador_busqueda_asistencia,
               decoration: InputDecoration(
-                hintText: "Teclea un mes (ej. Octubre, Noviembre, Diciembre)...",
+                hintText: "Teclea un mes (ej. Enero 2027, Diciembre 2026)...",
                 hintStyle: const TextStyle(
                   fontSize: 13,
                   color: Color(0xFF94A3B8),
@@ -280,20 +286,19 @@ class _HistorialAsistenciaPantallaState
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: _obtenerMesesDisponibles().map((mes) {
+                children: _obtenerMesesDisponibles().map((opcion) {
                   final seleccionado =
                       _mes_seleccionado_asistencia.toLowerCase() ==
-                          mes.toLowerCase();
-                  final etiqueta = mes == "todos" ? "Todos los meses" : mes;
+                          opcion.clave.toLowerCase();
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(etiqueta),
+                      label: Text(opcion.etiqueta),
                       selected: seleccionado,
                       onSelected: (_) {
                         setState(() {
-                          _mes_seleccionado_asistencia = mes;
-                          if (mes != "todos") {
+                          _mes_seleccionado_asistencia = opcion.clave;
+                          if (opcion.clave != "todos") {
                             _controlador_busqueda_asistencia.clear();
                           }
                         });
@@ -338,12 +343,19 @@ class _HistorialAsistenciaPantallaState
                 if (query.isNotEmpty) {
                   filtrados = todos.where((e) {
                     return e.mes_nombre.toLowerCase().contains(query) ||
-                        e.mes_corto.toLowerCase().contains(query);
+                        e.mes_corto.toLowerCase().contains(query) ||
+                        e.mes_id.toLowerCase().contains(query);
                   }).toList();
                 } else if (_mes_seleccionado_asistencia != "todos") {
                   filtrados = todos.where((e) {
-                    return e.mes_corto.toLowerCase() ==
-                        _mes_seleccionado_asistencia.toLowerCase();
+                    return PeriodoBancario.sonEquivalentes(
+                          e.mes_id,
+                          _mes_seleccionado_asistencia,
+                        ) ||
+                        PeriodoBancario.sonEquivalentes(
+                          e.mes_nombre,
+                          _mes_seleccionado_asistencia,
+                        );
                   }).toList();
                 } else {
                   filtrados = todos;
@@ -353,6 +365,11 @@ class _HistorialAsistenciaPantallaState
                 if (filtrados.isEmpty) {
                   final sin_filtro =
                       query.isEmpty && _mes_seleccionado_asistencia == "todos";
+                  final etiqueta_buscada = query.isNotEmpty
+                      ? query
+                      : PeriodoBancario.normalizarATexto(
+                          _mes_seleccionado_asistencia,
+                        );
                   return ListView(
                     padding: const EdgeInsets.all(32),
                     children: [
@@ -369,7 +386,7 @@ class _HistorialAsistenciaPantallaState
                         child: Text(
                           sin_filtro
                               ? "Aún no tienes asistencias registradas"
-                              : "No se encontraron registros para '$query'",
+                              : "No se encontraron registros para '$etiqueta_buscada'",
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 14.5,
@@ -2495,7 +2512,7 @@ class _HistorialAsistenciaPantallaState
                                               ),
                                             ),
                                           Text(
-                                            item.periodo,
+                                            FormatoPasajes.periodo(item.periodo),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(

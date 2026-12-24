@@ -37,7 +37,9 @@ class _PasajesPantallaState extends ConsumerState<PasajesPantalla> {
     List<SolicitudPasajeModelo> solicitudes,
   ) async {
     final periodo = FormatoPasajes.periodoActual;
-    final del_mes = solicitudes.where((s) => s.periodo == periodo).firstOrNull;
+    final del_mes = solicitudes
+        .where((s) => FormatoPasajes.sonMismoPeriodo(s.periodo, periodo))
+        .firstOrNull;
 
     if (del_mes != null && !_ESTADOS_EDITABLES.contains(del_mes.estado)) {
       _mensaje(

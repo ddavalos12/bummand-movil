@@ -10,6 +10,7 @@ import '../../../nucleo/utilidades/filtro-mentor.dart';
 import '../../../nucleo/utilidades/resultado.dart';
 import '../../autenticacion/repositorios/autenticacion-repositorio.dart';
 import '../modelos/solicitud-pasaje-modelo.dart';
+import '../utilidades/formato-pasajes.dart';
 
 class ResultadoPasaje<T> extends Resultado<T> {
   final String? codigo;
@@ -362,7 +363,7 @@ class PasajesRepositorio {
       if (codigo_backend == 'DATOS_NO_CONFIRMADOS' ||
           (respuesta.body.contains('confirmar') && datos?['periodo'] != null)) {
         final periodo_req = datos?['periodo']?.toString() ??
-            fecha.substring(0, 7);
+            FormatoPasajes.periodoDeFechaIso(fecha);
         await confirmarDatos(periodo_req);
         respuesta = await cliente_http.post(
           _url('/recorridos'),

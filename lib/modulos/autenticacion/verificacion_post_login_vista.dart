@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../nucleo/tema/colores.dart';
+import '../../nucleo/utilidades/periodo-bancario.dart';
 import '../asistencia/proveedores/asistencia-proveedor.dart';
 import 'proveedores/autenticacion-proveedor.dart';
 import '../inicio/pantallas/inicio-pantalla.dart';
@@ -384,24 +385,10 @@ class _VerificacionPostLoginVistaState
             : (perfil_async.isLoading ? 'Cargando...' : 'Por asignar');
     final horario_asignado = _formatearHorarios(datos_perfil);
 
-    final hoy = DateTime.now();
-    final meses = [
-      'Enero',
-      'Febrero',
-      'Marzo',
-      'Abril',
-      'Mayo',
-      'Junio',
-      'Julio',
-      'Agosto',
-      'Septiembre',
-      'Octubre',
-      'Noviembre',
-      'Diciembre'
-    ];
-    final mes_actual = meses[hoy.month - 1];
-    final fecha_presentacion =
-        '24/${hoy.month.toString().padLeft(2, '0')}/${hoy.year}';
+    final periodo_actual = PeriodoBancario.actual();
+    final mes_actual =
+        '${periodo_actual.etiqueta} (${periodo_actual.rango_ciclo_texto})';
+    final fecha_presentacion = periodo_actual.fecha_presentacion_ddmmyyyy;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../nucleo/tema/colores.dart';
+import '../../../nucleo/utilidades/periodo-bancario.dart';
 import '../proveedores/asistencia-proveedor.dart';
 import '../repositorios/asistencia-repositorio.dart';
 import '../widgets/detalle_asistencia_modal.dart';
@@ -34,6 +35,35 @@ class DetalleExtractoAsistenciaPantalla extends ConsumerStatefulWidget {
     );
   }
 
+  static ExtractoMensualAsistencia crearExtractoFallback({
+    String? mes_inicial,
+    DateTime? referencia,
+  }) {
+    final periodo_base = mes_inicial != null && mes_inicial.trim().isNotEmpty
+        ? (PeriodoBancario.parsear(mes_inicial, referencia: referencia) ??
+            PeriodoBancario.actual(referencia))
+        : PeriodoBancario.actual(referencia);
+    return ExtractoMensualAsistencia(
+      mes_id: periodo_base.codigo_iso,
+      mes_nombre: mes_inicial != null && mes_inicial.trim().isNotEmpty
+          ? PeriodoBancario.normalizarATexto(
+              mes_inicial,
+              referencia: referencia,
+            )
+          : periodo_base.etiqueta,
+      mes_corto: periodo_base.nombre_mes,
+      anio: periodo_base.anio,
+      mes_numero: periodo_base.mes,
+      horas_totales: 0.0,
+      diferencia_horas: 0.0,
+      porcentaje_cumplido: 0,
+      estado: 'EN PROGRESO',
+      jornadas_totales: 0,
+      tasa_puntualidad: 0,
+      movimientos: const [],
+    );
+  }
+
   @override
   ConsumerState<DetalleExtractoAsistenciaPantalla> createState() =>
       _DetalleExtractoAsistenciaPantallaState();
@@ -49,21 +79,9 @@ class _DetalleExtractoAsistenciaPantallaState
   @override
   void initState() {
     super.initState();
-    final ahora = DateTime.now();
     _extracto = widget.extracto_inicial ??
-        ExtractoMensualAsistencia(
-          mes_id: '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}',
-          mes_nombre: widget.mes_inicial ?? '${ahora.month}/${ahora.year}',
-          mes_corto: '${ahora.month}',
-          anio: ahora.year,
-          mes_numero: ahora.month,
-          horas_totales: 0.0,
-          diferencia_horas: 0.0,
-          porcentaje_cumplido: 0,
-          estado: 'EN PROGRESO',
-          jornadas_totales: 0,
-          tasa_puntualidad: 0,
-          movimientos: const [],
+        DetalleExtractoAsistenciaPantalla.crearExtractoFallback(
+          mes_inicial: widget.mes_inicial,
         );
   }
 
