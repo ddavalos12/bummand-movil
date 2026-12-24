@@ -111,6 +111,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   String? _mensaje_exito;
   ResultadoDescargaArchivo? _pdf_descargado;
   String? _aviso_sincronizacion_pdf;
+  String? _aviso_incompleto_pdf;
   String? _aviso_accion_pdf;
   bool _enviando = false;
   bool _exportando_pdf = false;
@@ -147,6 +148,31 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     final campos = datos['campos_formulario'] is Map
         ? Map<String, dynamic>.from(datos['campos_formulario'] as Map)
         : <String, dynamic>{};
+    final iglesia_catalogo = datos['iglesia'] is Map
+        ? Map<String, dynamic>.from(datos['iglesia'] as Map)
+        : <String, dynamic>{};
+
+    String? resolverDatoConPrioridad({
+      required String clave_campos,
+      String? clave_datos,
+      String? clave_iglesia,
+    }) {
+      final valor_campos = campos[clave_campos]?.toString().trim();
+      if (valor_campos != null && valor_campos.isNotEmpty) {
+        return valor_campos;
+      }
+      final valor_datos = datos[clave_datos ?? clave_campos]?.toString().trim();
+      if (valor_datos != null && valor_datos.isNotEmpty) {
+        return valor_datos;
+      }
+      if (clave_iglesia != null) {
+        final valor_iglesia = iglesia_catalogo[clave_iglesia]?.toString().trim();
+        if (valor_iglesia != null && valor_iglesia.isNotEmpty) {
+          return valor_iglesia;
+        }
+      }
+      return null;
+    }
 
     setState(() {
       if (datos['estado'] != null && datos['estado'].toString().trim().isNotEmpty) {
@@ -171,20 +197,40 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         };
       }
 
-      if (datos['pastor_nombre'] != null && _pastor_nombre_ctrl.text.isEmpty) {
-        _pastor_nombre_ctrl.text = datos['pastor_nombre'].toString();
+      final pastor_nombre = resolverDatoConPrioridad(
+        clave_campos: 'pastor_nombre',
+        clave_iglesia: 'pastor',
+      );
+      if (pastor_nombre != null && _pastor_nombre_ctrl.text.isEmpty) {
+        _pastor_nombre_ctrl.text = pastor_nombre;
       }
-      if (datos['pastor_correo'] != null && _pastor_correo_ctrl.text.isEmpty) {
-        _pastor_correo_ctrl.text = datos['pastor_correo'].toString();
+      final pastor_correo = resolverDatoConPrioridad(
+        clave_campos: 'pastor_correo',
+        clave_iglesia: 'pastor_correo',
+      );
+      if (pastor_correo != null && _pastor_correo_ctrl.text.isEmpty) {
+        _pastor_correo_ctrl.text = pastor_correo;
       }
-      if (datos['pastor_celular'] != null && _pastor_celular_ctrl.text.isEmpty) {
-        _pastor_celular_ctrl.text = datos['pastor_celular'].toString();
+      final pastor_celular = resolverDatoConPrioridad(
+        clave_campos: 'pastor_celular',
+        clave_iglesia: 'telefono',
+      );
+      if (pastor_celular != null && _pastor_celular_ctrl.text.isEmpty) {
+        _pastor_celular_ctrl.text = pastor_celular;
       }
-      if (datos['iglesia_nombre'] != null && _iglesia_nombre_ctrl.text.isEmpty) {
-        _iglesia_nombre_ctrl.text = datos['iglesia_nombre'].toString();
+      final iglesia_nombre = resolverDatoConPrioridad(
+        clave_campos: 'iglesia_nombre',
+        clave_iglesia: 'nombre',
+      );
+      if (iglesia_nombre != null && _iglesia_nombre_ctrl.text.isEmpty) {
+        _iglesia_nombre_ctrl.text = iglesia_nombre;
       }
-      if (datos['iglesia_direccion'] != null && _iglesia_dir_ctrl.text.isEmpty) {
-        _iglesia_dir_ctrl.text = datos['iglesia_direccion'].toString();
+      final iglesia_direccion = resolverDatoConPrioridad(
+        clave_campos: 'iglesia_direccion',
+        clave_iglesia: 'direccion',
+      );
+      if (iglesia_direccion != null && _iglesia_dir_ctrl.text.isEmpty) {
+        _iglesia_dir_ctrl.text = iglesia_direccion;
       }
 
       if (campos['lider_nombre'] != null && _lider_nombre_ctrl.text.isEmpty) {
@@ -313,8 +359,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     super.dispose();
   }
 
-  bool _esEstadoYaEnviadoActualmente() {
-    if (_enviado_exitosamente) return true;
+  String _obtenerEstadoEfectivoF03() {
     String estado_servidor = 'pendiente';
     final datos_consolidados =
         ref.read(evaluacion_consolidada_proveedor).asData?.value.datos;
@@ -328,17 +373,26 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         }
       }
     }
-    final estado_efectivo = _estado_f03_remoto ?? estado_servidor;
-    final es_observado = estado_efectivo.contains('observ');
-    return !es_observado &&
-        estado_efectivo != 'pendiente' &&
-        estado_efectivo != 'borrador';
+    return (_estado_f03_remoto ?? estado_servidor).trim().toLowerCase();
+  }
+
+  bool _esEstadoConvalidadoOCompletado([String? estado]) {
+    final estado_efectivo = (estado ?? _obtenerEstadoEfectivoF03())
+        .trim()
+        .toLowerCase();
+    return estado_efectivo == 'completado' ||
+        estado_efectivo == 'completada' ||
+        estado_efectivo == 'aprobado' ||
+        estado_efectivo == 'aprobada' ||
+        estado_efectivo == 'convalidado' ||
+        estado_efectivo == 'convalidada';
   }
 
   Future<_ResultadoGuardadoF03> _guardarFormularioEnServidor({
     bool silencioso = false,
+    bool como_borrador = false,
   }) async {
-    if (silencioso && _esEstadoYaEnviadoActualmente()) {
+    if (_esEstadoConvalidadoOCompletado()) {
       return const _ResultadoGuardadoF03(
         exito: true,
         ya_estaba_registrado: true,
@@ -369,10 +423,12 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     final String? ci_becario_real =
         usuario?.ci ?? preferencias.getString('usuario_ci');
 
+    final estado_envio = como_borrador ? "borrador" : "en_revision";
     final cuerpo = _construirCuerpoFormulario(
       id_becario_real: id_becario_real,
       nombre_becario_real: nombre_becario_real,
       ci_becario_real: ci_becario_real,
+      estado: estado_envio,
     );
 
     final cliente = widget.cliente_http ?? http.Client();
@@ -409,27 +465,22 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
         if (mounted) {
-          setState(() {
-            _enviado_exitosamente = true;
-            _estado_f03_remoto = 'en_revision_administracion';
-          });
+          if (como_borrador) {
+            setState(() {
+              if (_estado_f03_remoto == null ||
+                  _estado_f03_remoto == 'pendiente') {
+                _estado_f03_remoto = 'borrador';
+              }
+            });
+          } else {
+            setState(() {
+              _enviado_exitosamente = true;
+              _estado_f03_remoto = 'en_revision_administracion';
+            });
+          }
           ref.invalidate(evaluacion_consolidada_proveedor);
         }
         return const _ResultadoGuardadoF03(exito: true);
-      }
-
-      if (silencioso && respuesta.statusCode == 409) {
-        if (mounted) {
-          setState(() {
-            _enviado_exitosamente = true;
-            _estado_f03_remoto = 'en_revision_administracion';
-          });
-          ref.invalidate(evaluacion_consolidada_proveedor);
-        }
-        return const _ResultadoGuardadoF03(
-          exito: true,
-          ya_estaba_registrado: true,
-        );
       }
 
       String mensaje_servidor = "No se pudo registrar el Formulario F-03.";
@@ -472,6 +523,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         _mensaje_exito = null;
         _pdf_descargado = null;
         _aviso_sincronizacion_pdf = null;
+        _aviso_incompleto_pdf = null;
         _aviso_accion_pdf = null;
       });
       return;
@@ -484,6 +536,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         _mensaje_exito = null;
         _pdf_descargado = null;
         _aviso_sincronizacion_pdf = null;
+        _aviso_incompleto_pdf = null;
         _aviso_accion_pdf = null;
       });
       return;
@@ -494,11 +547,15 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       _mensaje_exito = null;
       _pdf_descargado = null;
       _aviso_sincronizacion_pdf = null;
+      _aviso_incompleto_pdf = null;
       _aviso_accion_pdf = null;
       _enviando = true;
     });
 
-    final resultado = await _guardarFormularioEnServidor(silencioso: false);
+    final resultado = await _guardarFormularioEnServidor(
+      silencioso: false,
+      como_borrador: false,
+    );
     if (!mounted) return;
 
     if (!resultado.exito) {
@@ -529,29 +586,42 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
     required int id_becario_real,
     required String nombre_becario_real,
     String? ci_becario_real,
+    String estado = "en_revision",
   }) {
+    final pastor_nombre = _pastor_nombre_ctrl.text.trim();
+    final pastor_correo = _pastor_correo_ctrl.text.trim();
+    final pastor_celular = _pastor_celular_ctrl.text.trim();
+    final iglesia_nombre = _iglesia_nombre_ctrl.text.trim();
+    final iglesia_direccion = _iglesia_dir_ctrl.text.trim();
+    final declara_nombre = _declara_nombre_ctrl.text.trim().isNotEmpty
+        ? _declara_nombre_ctrl.text.trim()
+        : pastor_nombre;
+
     return {
       "becario_id": id_becario_real,
       "becario_nombre": nombre_becario_real,
       if (ci_becario_real != null && ci_becario_real.isNotEmpty)
         "becario_ci": ci_becario_real,
-      "pastor_nombre": _pastor_nombre_ctrl.text.trim(),
-      "pastor_correo": _pastor_correo_ctrl.text.trim(),
-      "pastor_celular": _pastor_celular_ctrl.text.trim(),
-      "iglesia_nombre": _iglesia_nombre_ctrl.text.trim(),
-      "iglesia_direccion": _iglesia_dir_ctrl.text.trim(),
+      "pastor_nombre": pastor_nombre,
+      "pastor_correo": pastor_correo,
+      "pastor_celular": pastor_celular,
+      "iglesia_nombre": iglesia_nombre,
+      "iglesia_direccion": iglesia_direccion,
       "lider_nombre": _lider_nombre_ctrl.text.trim(),
       "lider_cargo": _lider_cargo_ctrl.text.trim(),
-      "declara_nombre": _declara_nombre_ctrl.text.trim().isNotEmpty
-          ? _declara_nombre_ctrl.text.trim()
-          : _pastor_nombre_ctrl.text.trim(),
+      "declara_nombre": declara_nombre,
       "declara_ci": _declara_ci_ctrl.text.trim(),
       "declara_conforme": _declara_veridico,
       "declara_aceptada": _declara_veridico,
-      "estado": "en_revision",
+      "estado": estado,
       "convalidado": false,
       "campos_formulario": {
         "periodo": "Periodo Activo",
+        "pastor_nombre": pastor_nombre,
+        "pastor_correo": pastor_correo,
+        "pastor_celular": pastor_celular,
+        "iglesia_nombre": iglesia_nombre,
+        "iglesia_direccion": iglesia_direccion,
         "frecuencia": _frecuencia,
         "compromiso": _compromiso,
         "cargo_iglesia": _cargo_iglesia,
@@ -574,9 +644,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         "desarrollo_nuevos_lideres": _nuevos_lideres_ctrl.text.trim(),
         "fortalezas": _fortalezas_ctrl.text.trim(),
         "debilidades": _debilidades_ctrl.text.trim(),
-        "declara_nombre": _declara_nombre_ctrl.text.trim().isNotEmpty
-            ? _declara_nombre_ctrl.text.trim()
-            : _pastor_nombre_ctrl.text.trim(),
+        "declara_nombre": declara_nombre,
         "declara_ci": _declara_ci_ctrl.text.trim(),
         "declara_conforme": _declara_veridico,
         "declara_aceptada": _declara_veridico,
@@ -618,16 +686,29 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
   }
 
   Future<void> _exportarPdf() async {
-    if (_pastor_nombre_ctrl.text.trim().isEmpty) {
-      setState(() {
-        _mensaje_error =
-            "Completa el nombre del pastor antes de exportar el PDF.";
-        _mensaje_exito = null;
-        _pdf_descargado = null;
-        _aviso_sincronizacion_pdf = null;
-        _aviso_accion_pdf = null;
-      });
-      return;
+    final falta_pastor = _pastor_nombre_ctrl.text.trim().isEmpty;
+    final faltan_preguntas_abiertas = [
+      _conviccion_ctrl.text.trim(),
+      _ejemplo_ctrl.text.trim(),
+      _capacitaciones_ctrl.text.trim(),
+      _testimonio_ctrl.text.trim(),
+      _relacion_ctrl.text.trim(),
+      _nuevos_lideres_ctrl.text.trim(),
+      _fortalezas_ctrl.text.trim(),
+      _debilidades_ctrl.text.trim(),
+      _opinion_ctrl.text.trim(),
+    ].any((texto) => texto.isEmpty);
+
+    String? aviso_incompleto;
+    if (falta_pastor && faltan_preguntas_abiertas) {
+      aviso_incompleto =
+          "Se guardó como borrador con campos vacíos (nombre del pastor y preguntas abiertas). Completa los datos antes de pulsar 'Enviar Formulario a Recepción'.";
+    } else if (falta_pastor) {
+      aviso_incompleto =
+          "Se guardó como borrador sin nombre del pastor. Complétalo antes de pulsar 'Enviar Formulario a Recepción'.";
+    } else if (faltan_preguntas_abiertas) {
+      aviso_incompleto =
+          "Se guardó como borrador con preguntas abiertas sin completar. Recuerda llenarlas y pulsar 'Enviar Formulario a Recepción' cuando esté listo.";
     }
 
     setState(() {
@@ -635,12 +716,16 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       _mensaje_exito = null;
       _pdf_descargado = null;
       _aviso_sincronizacion_pdf = null;
+      _aviso_incompleto_pdf = null;
       _aviso_accion_pdf = null;
       _exportando_pdf = true;
     });
 
     try {
-      final res_guardado = await _guardarFormularioEnServidor(silencioso: true);
+      final res_guardado = await _guardarFormularioEnServidor(
+        silencioso: true,
+        como_borrador: true,
+      );
       final String? motivo_sin_sincronizar = res_guardado.exito
           ? null
           : (res_guardado.mensaje_error ??
@@ -670,6 +755,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         id_becario_real: id_becario,
         nombre_becario_real: nombre_becario_real,
         ci_becario_real: ci_becario_real,
+        estado: "borrador",
       );
 
       final repo = EvaluacionesRepositorio(cliente: widget.cliente_http);
@@ -720,6 +806,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         _mensaje_exito = null;
         _pdf_descargado = res_descarga;
         _aviso_sincronizacion_pdf = motivo_sin_sincronizar;
+        _aviso_incompleto_pdf = aviso_incompleto;
         _aviso_accion_pdf = null;
       });
     } catch (e) {
@@ -730,6 +817,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         _mensaje_exito = null;
         _pdf_descargado = null;
         _aviso_sincronizacion_pdf = null;
+        _aviso_incompleto_pdf = null;
       });
     }
   }
@@ -740,6 +828,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
       _mensaje_exito = null;
       _pdf_descargado = null;
       _aviso_sincronizacion_pdf = null;
+      _aviso_incompleto_pdf = null;
       _aviso_accion_pdf = null;
       _subiendo_firmado = true;
     });
@@ -840,11 +929,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
         (!es_observado &&
             estado_efectivo != 'pendiente' &&
             estado_efectivo != 'borrador');
-    final esta_convalidado =
-        estado_efectivo == 'completado' ||
-        estado_efectivo == 'completada' ||
-        estado_efectivo == 'aprobado' ||
-        estado_efectivo == 'aprobada';
+    final esta_convalidado = _esEstadoConvalidadoOCompletado(estado_efectivo);
 
     return Material(
       color: Colors.white,
@@ -1439,6 +1524,7 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
                 onTap: () => setState(() {
                   _pdf_descargado = null;
                   _aviso_sincronizacion_pdf = null;
+                  _aviso_incompleto_pdf = null;
                   _aviso_accion_pdf = null;
                 }),
                 child: Icon(
@@ -1449,6 +1535,40 @@ class _FormularioF03DialogoState extends ConsumerState<FormularioF03Dialogo> {
               ),
             ],
           ),
+          if (_aviso_incompleto_pdf != null) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFF59E0B)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _aviso_incompleto_pdf!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF92400E),
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (_aviso_accion_pdf != null) ...[
             const SizedBox(height: 6),
             Text(
