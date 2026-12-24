@@ -27,10 +27,23 @@ android {
 
     defaultConfig {
         applicationId = "com.bumand.bumand_movil"
-        minSdk = 28
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += setOf("lib/x86/**", "lib/x86_64/**")
+        }
+        dex {
+            useLegacyPackaging = true
+        }
     }
 
     signingConfigs {
@@ -43,7 +56,8 @@ android {
             }
             enableV1Signing = true
             enableV2Signing = true
-            enableV3Signing = true
+            enableV3Signing = false
+            enableV4Signing = false
         }
     }
 
@@ -51,11 +65,6 @@ android {
         release {
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
-            }
-            packaging {
-                jniLibs {
-                    excludes += setOf("lib/x86/**", "lib/x86_64/**")
-                }
             }
         }
     }
