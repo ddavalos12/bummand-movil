@@ -925,14 +925,21 @@ class AsistenciaRepositorio {
     }
   }
 
-  /// Obtiene las multas reales del becario desde el backend
-  Future<Resultado<List<Map<String, dynamic>>>> obtenerMisMultas() async {
+  /// Obtiene las multas reales desde el backend:
+  /// - Becario: `GET /api/asistencia/multas/mis-multas`
+  /// - Mentor / Administrador: `GET /api/asistencia/multas`
+  Future<Resultado<List<Map<String, dynamic>>>> obtenerMisMultas({
+    bool es_mentor = false,
+    bool es_admin = false,
+    int? usuario_id,
+  }) async {
     final cliente_http = _obtenerCliente();
+    final ruta_endpoint = (es_mentor || es_admin)
+        ? ApiConstantes.PUNTO_ASISTENCIA_MULTAS
+        : ApiConstantes.PUNTO_ASISTENCIA_MIS_MULTAS;
     try {
       final cabeceras = await _cabeceras();
-      final uri = Uri.parse(
-        '${ApiConstantes.RUTA_BASE}/api/asistencia/multas/mis-multas',
-      );
+      final uri = Uri.parse('${ApiConstantes.RUTA_BASE}$ruta_endpoint');
 
       final respuesta = await cliente_http
           .get(uri, headers: cabeceras)
@@ -940,16 +947,34 @@ class AsistenciaRepositorio {
 
       if (respuesta.statusCode == 200) {
         final decodificado = jsonDecode(respuesta.body);
-        if (decodificado is List) {
-          final lista = decodificado.cast<Map<String, dynamic>>();
-          return Resultado.exitoso(lista);
+        final lista_cruda = decodificado is List
+            ? decodificado
+            : (decodificado is Map<String, dynamic> &&
+                    decodificado['multas'] is List
+                ? decodificado['multas'] as List
+                : const []);
+        var lista = lista_cruda
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (es_mentor && !es_admin && usuario_id != null && lista.isNotEmpty) {
+          final ids_asignados = await FiltroMentor.obtenerIdsBecariosAsignados(
+            cliente: cliente,
+            mentor_id: usuario_id,
+          );
+          lista = FiltroMentor.filtrarMapasParaMentor(
+            lista,
+            mentor_id: usuario_id,
+            becarios_asignados_ids: ids_asignados,
+          );
         }
+        return Resultado.exitoso(lista);
       }
       return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(respuesta));
     } catch (_) {
       return Resultado.desdeErrorBumand(
         ErrorBumand.conexionOffline(
-          ruta: '/api/asistencia/multas/mis-multas',
+          ruta: ruta_endpoint,
           metodo: 'GET',
         ),
       );

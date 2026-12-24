@@ -62,15 +62,6 @@ class _HistorialAsistenciaPantallaState
     super.dispose();
   }
 
-
-  double _calcularMultaPorMinutos(int minutos) {
-    if (minutos <= 0) return 0.0;
-    if (minutos <= 10) return 10.0;
-    if (minutos <= 30) return 20.0;
-    if (minutos <= 60) return 30.0;
-    return 50.0;
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.watch(autenticacion_proveedor);
@@ -87,6 +78,7 @@ class _HistorialAsistenciaPantallaState
             tooltip: "Actualizar",
             onPressed: () {
               ref.invalidate(historial_asistencia_proveedor);
+              ref.invalidate(mis_multas_proveedor);
               ref.invalidate(extractos_mensuales_proveedor);
               ref.invalidate(auditoria_asistencia_proveedor);
               ref.invalidate(solicitudes_pasajes_proveedor);
@@ -2781,129 +2773,60 @@ class _HistorialAsistenciaPantallaState
   }
 
   Widget _construirPestanaMultas() {
-    final historial_async = ref.watch(historial_asistencia_proveedor);
+    final multas_async = ref.watch(mis_multas_proveedor);
 
     return RefreshIndicator(
       color: BumandColores.NARANJA_OSCURO,
       backgroundColor: BumandColores.AZUL_DIACONIA,
-      onRefresh: () async => ref.invalidate(historial_asistencia_proveedor),
-      child: historial_async.when(
+      onRefresh: () async => ref.invalidate(mis_multas_proveedor),
+      child: multas_async.when(
         loading: () => const Center(
           child: Padding(
             padding: EdgeInsets.symmetric(vertical: 40),
             child: CircularProgressIndicator(),
           ),
         ),
-        error: (err, _) => ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.red.shade50,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.red.shade200),
-              ),
-              child: Text(
-                "Error al cargar registro de incidencias: $err",
-                style: TextStyle(color: Colors.red.shade800),
-              ),
-            ),
-          ],
+        error: (err, _) => ErrorWidgetPersonalizado(
+          mensaje: "Error al cargar registro de multas e incidencias",
+          detalles: [err.toString()],
+          alReintentar: () => ref.invalidate(mis_multas_proveedor),
         ),
         data: (resultado) {
-          final usuario = ref.read(autenticacion_proveedor).usuario;
-          final es_mentor = _rol_actual == RolAuditoria.supervisor;
-          var asistencias = resultado.datos ?? [];
-          if (es_mentor && usuario != null) {
-            asistencias = asistencias.where((a) {
-              final sup_id = FiltroMentor.extraerSupervisorId(a);
-              return sup_id == null || sup_id == usuario.id;
-            }).toList();
-          }
-          final multas_reales = <Map<String, dynamic>>[];
-
-          for (final a in asistencias) {
-            final int minutos = (a['minutos_tarde'] as num?)?.toInt() ??
-                (a['minutos_retraso'] as num?)?.toInt() ??
-                (a['minutos_penalidad'] as num?)?.toInt() ??
-                0;
-            final double monto = (a['multa'] as num?)?.toDouble() ??
-                (a['monto_bs'] as num?)?.toDouble() ??
-                (minutos > 0 ? _calcularMultaPorMinutos(minutos) : 0.0);
-            final bool tiene_permiso =
-                a['justificacion_id'] != null || a['permiso_aprobado'] == true;
-            final becario_nom = _rol_actual != RolAuditoria.becario
-                ? FiltroMentor.extraerBecarioNombre(a)
-                : null;
-
-            if (minutos > 0 || monto > 0 || tiene_permiso) {
-              multas_reales.add({
-                'becario_nombre': ?becario_nom,
-                'fecha': a['fecha'] ??
-                    a['fecha_asistencia'] ??
-                    'Fecha de asistencia',
-                'hora_llegada':
-                    a['hora_llegada'] ?? a['hora_entrada'] ?? '--:--',
-                'hora_limite': a['hora_limite'] ?? '14:30',
-                'minutos_penalidad': tiene_permiso ? 0 : minutos,
-                'tramo': tiene_permiso
-                    ? 'Permiso Aprobado'
-                    : '$minutos min de retraso',
-                'monto_bs': tiene_permiso ? 0.0 : monto,
-                'motivo': a['motivo'] ??
-                    (tiene_permiso
-                        ? 'Permiso oficial aprobado por Administración'
-                        : 'Retraso en asistencia a Escuela de Líderes'),
-                'estado': tiene_permiso
-                    ? 'Sin Multa (Permiso Aprobado)'
-                    : 'Deducido en planilla de pasajes',
-                'permiso_aprobado': tiene_permiso,
-              });
-            }
-          }
-
-          if (multas_reales.isEmpty) {
-            return ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                const SizedBox(height: 60),
-                Icon(
-                  Icons.check_circle_outline_rounded,
-                  size: 64,
-                  color: Colors.green.shade500,
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  "Sin multas ni incidencias",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: BumandColores.NEGRO,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  "¡Felicidades! Mantienes un registro ejemplar sin sanciones registradas.",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-              ],
+          if (!resultado.exito) {
+            return ErrorWidgetPersonalizado(
+              mensaje:
+                  resultado.error ?? "No se pudieron cargar las multas reales",
+              alReintentar: () => ref.invalidate(mis_multas_proveedor),
             );
           }
 
-          final total_multas_bs = multas_reales.fold<double>(
-            0.0,
-            (acc, m) => acc + (m["monto_bs"] as double),
-          );
-          final total_minutos = multas_reales.fold<int>(
-            0,
-            (acc, m) => acc + (m["minutos_penalidad"] as int),
-          );
+          final usuario = ref.read(autenticacion_proveedor).usuario;
+          final es_mentor = _rol_actual == RolAuditoria.supervisor;
+          final mostrar_becario = _rol_actual != RolAuditoria.becario;
+          var registros_multas = resultado.datos ?? const <Map<String, dynamic>>[];
+
+          if (es_mentor && usuario != null) {
+            registros_multas = registros_multas.where((m) {
+              final sup_id = FiltroMentor.extraerSupervisorId(m);
+              return sup_id == null || sup_id == usuario.id;
+            }).toList();
+          }
+
+          final multas_reales = registros_multas
+              .map(
+                (m) => _MultaIncidenciaVista.desdeMapa(
+                  m,
+                  mostrar_becario: mostrar_becario,
+                ),
+              )
+              .toList();
+
+          final total_multas_bs = multas_reales
+              .where((m) => !m.es_exonerada)
+              .fold<double>(0.0, (acc, m) => acc + m.monto_efectivo_bs);
+          final total_minutos = multas_reales
+              .where((m) => !m.es_exonerada)
+              .fold<int>(0, (acc, m) => acc + m.minutos_efectivos);
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -2965,19 +2888,47 @@ class _HistorialAsistenciaPantallaState
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              const Text(
-                "DESGLOSE DE INCIDENCIAS DE VIERNES",
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF64748B),
-                  letterSpacing: 0.5,
+              if (multas_reales.isEmpty) ...[
+                const SizedBox(height: 44),
+                Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: 64,
+                  color: Colors.green.shade500,
                 ),
-              ),
-              const SizedBox(height: 8),
-              for (final inc in multas_reales)
-                _construirTarjetaIncidencia(inc),
+                const SizedBox(height: 16),
+                const Text(
+                  "Sin multas ni incidencias",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: BumandColores.NEGRO,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  "¡Felicidades! Mantienes un registro ejemplar sin sanciones registradas.",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 16),
+                const Text(
+                  "DESGLOSE DE INCIDENCIAS DE VIERNES",
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF64748B),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final multa in multas_reales)
+                  _construirTarjetaIncidencia(multa),
+              ],
             ],
           );
         },
@@ -2985,14 +2936,28 @@ class _HistorialAsistenciaPantallaState
     );
   }
 
-  Widget _construirTarjetaIncidencia(Map<String, dynamic> inc) {
+  Widget _construirTarjetaIncidencia(_MultaIncidenciaVista multa) {
+    final es_exonerada = multa.es_exonerada;
+    final es_deducida = multa.estado_deducido;
+    final color_estado = es_exonerada
+        ? const Color(0xFF059669)
+        : (es_deducida ? const Color(0xFF059669) : const Color(0xFFD97706));
+    final icono_estado = es_exonerada
+        ? Icons.verified_outlined
+        : (es_deducida
+            ? Icons.check_circle_outline
+            : Icons.schedule_outlined);
+
     return Container(
+      key: ValueKey('tarjeta_multa_${multa.clave_unica}'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _BORDE),
+        border: Border.all(
+          color: es_exonerada ? const Color(0xFFCBD5E1) : _BORDE,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
@@ -3004,10 +2969,10 @@ class _HistorialAsistenciaPantallaState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (inc["becario_nombre"] != null &&
-              inc["becario_nombre"].toString().isNotEmpty) ...[
+          if (multa.becario_nombre != null &&
+              multa.becario_nombre!.isNotEmpty) ...[
             Text(
-              inc["becario_nombre"].toString(),
+              multa.becario_nombre!,
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
@@ -3020,7 +2985,7 @@ class _HistorialAsistenciaPantallaState
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                inc["fecha"].toString(),
+                multa.fecha,
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
@@ -3033,22 +2998,22 @@ class _HistorialAsistenciaPantallaState
                   vertical: 3,
                 ),
                 decoration: BoxDecoration(
-                  color: (inc["monto_bs"] as double) == 0.0
+                  color: es_exonerada
                       ? const Color(0xFFECFDF5)
                       : const Color(0xFFFEE2E2),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: (inc["monto_bs"] as double) == 0.0
+                    color: es_exonerada
                         ? const Color(0xFF10B981)
                         : const Color(0xFFFCA5A5),
                   ),
                 ),
                 child: Text(
-                  (inc["monto_bs"] as double) == 0.0
-                      ? "Sin Multa (Permiso Aprobado)"
-                      : "Bs. ${(inc["monto_bs"] as double).toStringAsFixed(2)}",
+                  es_exonerada
+                      ? "Bs. 0.00"
+                      : "Bs. ${multa.monto_efectivo_bs.toStringAsFixed(2)}",
                   style: TextStyle(
-                    color: (inc["monto_bs"] as double) == 0.0
+                    color: es_exonerada
                         ? const Color(0xFF047857)
                         : const Color(0xFFB91C1C),
                     fontSize: 12,
@@ -3060,10 +3025,12 @@ class _HistorialAsistenciaPantallaState
           ),
           const SizedBox(height: 8),
           Text(
-            inc["motivo"].toString(),
-            style: const TextStyle(
+            multa.motivo,
+            style: TextStyle(
               fontSize: 12.5,
-              color: Color(0xFF334155),
+              color: es_exonerada
+                  ? const Color(0xFF64748B)
+                  : const Color(0xFF334155),
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -3072,19 +3039,24 @@ class _HistorialAsistenciaPantallaState
             children: [
               Expanded(
                 child: Text(
-                  "Llegada: ${inc["hora_llegada"]} (Límite: ${inc["hora_limite"]})",
+                  "Llegada: ${multa.hora_llegada} (Límite: ${multa.hora_limite})",
                   style: TextStyle(
                     fontSize: 11.5,
                     color: Colors.grey.shade600,
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
-                "${inc["tramo"]} (${inc["minutos_penalidad"]} min)",
-                style: const TextStyle(
+                es_exonerada
+                    ? "Exonerada"
+                    : "${multa.minutos_efectivos} min de retraso",
+                style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.bold,
-                  color: Color(0xFFDC2626),
+                  color: es_exonerada
+                      ? const Color(0xFF64748B)
+                      : const Color(0xFFDC2626),
                 ),
               ),
             ],
@@ -3092,18 +3064,20 @@ class _HistorialAsistenciaPantallaState
           const SizedBox(height: 6),
           Row(
             children: [
-              const Icon(
-                Icons.check_circle_outline,
+              Icon(
+                icono_estado,
                 size: 13,
-                color: Color(0xFF059669),
+                color: color_estado,
               ),
               const SizedBox(width: 4),
-              Text(
-                inc["estado"].toString(),
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Color(0xFF059669),
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  multa.estado_etiqueta,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: color_estado,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -3177,5 +3151,213 @@ class _HistorialAsistenciaPantallaState
       ),
     );
   }
+}
 
+class _MultaIncidenciaVista {
+  final String clave_unica;
+  final String? becario_nombre;
+  final String fecha;
+  final String hora_llegada;
+  final String hora_limite;
+  final int minutos_efectivos;
+  final double monto_efectivo_bs;
+  final String motivo;
+  final String estado_etiqueta;
+  final bool es_exonerada;
+  final bool estado_deducido;
+
+  const _MultaIncidenciaVista({
+    required this.clave_unica,
+    required this.becario_nombre,
+    required this.fecha,
+    required this.hora_llegada,
+    required this.hora_limite,
+    required this.minutos_efectivos,
+    required this.monto_efectivo_bs,
+    required this.motivo,
+    required this.estado_etiqueta,
+    required this.es_exonerada,
+    required this.estado_deducido,
+  });
+
+  static double _parsearDouble(dynamic valor) {
+    if (valor == null) return 0.0;
+    if (valor is num) return valor.toDouble();
+    return double.tryParse(valor.toString().trim().replaceAll(',', '.')) ?? 0.0;
+  }
+
+  static int _parsearInt(dynamic valor) {
+    if (valor == null) return 0;
+    if (valor is int) return valor;
+    if (valor is num) return valor.toInt();
+    return int.tryParse(valor.toString().trim()) ?? 0;
+  }
+
+  static String? _textoNoVacio(dynamic valor) {
+    if (valor == null) return null;
+    final texto = valor.toString().trim();
+    return texto.isEmpty ? null : texto;
+  }
+
+  static String _formatearFechaReal(
+    Map<String, dynamic> multa,
+    Map<String, dynamic>? asistencia,
+  ) {
+    final candidatos = [
+      asistencia?['fecha'],
+      multa['fecha'],
+      multa['fecha_aplicacion'],
+      multa['created_at'],
+    ];
+    for (final raw in candidatos) {
+      final texto = _textoNoVacio(raw);
+      if (texto == null) continue;
+      if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(texto)) {
+        return texto;
+      }
+      final fecha_parseada = DateTime.tryParse(texto);
+      if (fecha_parseada != null) {
+        final bolivia = fecha_parseada.isUtc
+            ? fecha_parseada.subtract(const Duration(hours: 4))
+            : fecha_parseada;
+        final anio = bolivia.year.toString().padLeft(4, '0');
+        final mes = bolivia.month.toString().padLeft(2, '0');
+        final dia = bolivia.day.toString().padLeft(2, '0');
+        return '$anio-$mes-$dia';
+      }
+      if (texto.length >= 10 &&
+          RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(texto)) {
+        return texto.substring(0, 10);
+      }
+      return texto;
+    }
+    return 'Fecha no disponible';
+  }
+
+  static String _formatearHoraReal(
+    Map<String, dynamic> multa,
+    Map<String, dynamic>? asistencia,
+  ) {
+    final candidatos = [
+      multa['hora_ingreso'],
+      asistencia?['hora_ingreso'],
+      asistencia?['horaIngreso'],
+      multa['hora_llegada'],
+      multa['hora_entrada'],
+    ];
+    for (final raw in candidatos) {
+      final texto = _textoNoVacio(raw);
+      if (texto != null && texto != '--:--' && texto != '--:--:--') {
+        return texto;
+      }
+    }
+
+    final fecha_aplicacion = _textoNoVacio(multa['fecha_aplicacion']);
+    if (fecha_aplicacion != null && fecha_aplicacion.contains('T')) {
+      final fecha_parseada = DateTime.tryParse(fecha_aplicacion);
+      if (fecha_parseada != null) {
+        final bolivia = fecha_parseada.isUtc
+            ? fecha_parseada.subtract(const Duration(hours: 4))
+            : fecha_parseada;
+        final hh = bolivia.hour.toString().padLeft(2, '0');
+        final mm = bolivia.minute.toString().padLeft(2, '0');
+        final ss = bolivia.second.toString().padLeft(2, '0');
+        return '$hh:$mm:$ss';
+      }
+    }
+    return 'No registrada';
+  }
+
+  static String _formatearHoraLimite(
+    Map<String, dynamic> multa,
+    Map<String, dynamic>? asistencia,
+  ) {
+    final candidatos = [
+      multa['hora_prevista'],
+      asistencia?['hora_prevista'],
+      asistencia?['horaPrevista'],
+      multa['hora_limite'],
+    ];
+    for (final raw in candidatos) {
+      final texto = _textoNoVacio(raw);
+      if (texto != null) {
+        return texto;
+      }
+    }
+    return '14:30';
+  }
+
+  factory _MultaIncidenciaVista.desdeMapa(
+    Map<String, dynamic> multa, {
+    required bool mostrar_becario,
+  }) {
+    final asistencia_mapa = multa['asistencia'] is Map
+        ? Map<String, dynamic>.from(multa['asistencia'] as Map)
+        : (multa['registro_asistencia'] is Map
+            ? Map<String, dynamic>.from(multa['registro_asistencia'] as Map)
+            : null);
+
+    final monto_real = _parsearDouble(multa['monto_bs'] ?? multa['monto']);
+    final minutos_reales = _parsearInt(
+      multa['minutos_retraso'] ?? asistencia_mapa?['minutos_retraso'],
+    );
+    final estado_crudo = (_textoNoVacio(multa['estado']) ?? '').toLowerCase();
+    final estado_aprobacion =
+        (_textoNoVacio(asistencia_mapa?['estado_aprobacion']) ?? '')
+            .toLowerCase();
+    final motivo_crudo = _textoNoVacio(multa['motivo']) ?? '';
+    final motivo_lower = motivo_crudo.toLowerCase();
+
+    final es_exonerada = estado_crudo.contains('anulad') ||
+        estado_crudo.contains('exonerad') ||
+        estado_crudo.contains('justificad') ||
+        estado_crudo.contains('condonad') ||
+        estado_aprobacion == 'aprobado_administracion' ||
+        motivo_lower.contains('anulada') ||
+        motivo_lower.contains('exonerada') ||
+        monto_real <= 0.0;
+
+    final deducido_en_planilla = multa['deducido_en_planilla'] == true ||
+        estado_crudo.contains('deducid') ||
+        estado_crudo.contains('planilla');
+
+    final String estado_etiqueta;
+    if (es_exonerada) {
+      estado_etiqueta = 'Exonerada / Justificada';
+    } else if (deducido_en_planilla) {
+      estado_etiqueta = 'Deducido en planilla de pasajes';
+    } else if (estado_crudo.contains('pendiente') ||
+        multa['deducido_en_planilla'] == false ||
+        estado_crudo.isEmpty) {
+      estado_etiqueta = 'Pendiente';
+    } else {
+      estado_etiqueta = _textoNoVacio(multa['estado']) ?? 'Pendiente';
+    }
+
+    final fecha = _formatearFechaReal(multa, asistencia_mapa);
+    final hora_llegada = _formatearHoraReal(multa, asistencia_mapa);
+    final hora_limite = _formatearHoraLimite(multa, asistencia_mapa);
+    final motivo = motivo_crudo.isNotEmpty
+        ? motivo_crudo
+        : (es_exonerada
+            ? 'Exonerada / Justificada por Administración'
+            : 'Retraso en asistencia a Escuela de Líderes');
+    final clave_unica =
+        '${multa['id'] ?? multa['asistencia_id'] ?? '${fecha}_$hora_llegada'}';
+
+    return _MultaIncidenciaVista(
+      clave_unica: clave_unica,
+      becario_nombre:
+          mostrar_becario ? FiltroMentor.extraerBecarioNombre(multa) : null,
+      fecha: fecha,
+      hora_llegada: hora_llegada,
+      hora_limite: hora_limite,
+      minutos_efectivos: es_exonerada ? 0 : minutos_reales,
+      monto_efectivo_bs: es_exonerada ? 0.0 : monto_real,
+      motivo: motivo,
+      estado_etiqueta: estado_etiqueta,
+      es_exonerada: es_exonerada,
+      estado_deducido: !es_exonerada && deducido_en_planilla,
+    );
+  }
 }

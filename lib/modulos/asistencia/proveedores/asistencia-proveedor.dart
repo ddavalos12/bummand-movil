@@ -39,6 +39,18 @@ final historial_asistencia_proveedor = FutureProvider((ref) {
 
 final historialAsistenciaProveedor = historial_asistencia_proveedor;
 
+final mis_multas_proveedor = FutureProvider((ref) {
+  final repo = ref.read(asistencia_repositorio_proveedor);
+  final usuario = ref.watch(autenticacion_proveedor).usuario;
+  return repo.obtenerMisMultas(
+    es_mentor: esRolMentor(usuario?.rol) && !esRolAdmin(usuario?.rol),
+    es_admin: esRolAdmin(usuario?.rol),
+    usuario_id: usuario?.id,
+  );
+});
+
+final misMultasProveedor = mis_multas_proveedor;
+
 final extractos_mensuales_proveedor =
     FutureProvider<List<ExtractoMensualAsistencia>>((ref) async {
   final repo = ref.read(asistencia_repositorio_proveedor);
@@ -115,6 +127,7 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
       );
       if (res.exito || res.error_bumand?.fueEncolado == true) {
         ref.invalidate(historial_asistencia_proveedor);
+        ref.invalidate(mis_multas_proveedor);
         ref.invalidate(extractos_mensuales_proveedor);
         ref.invalidate(extracto_mensual_proveedor);
         ref.invalidate(cola_offline_conteo_proveedor);
@@ -163,6 +176,7 @@ class AsistenciaNotificador extends AsyncNotifier<void> {
       );
       if (res.exito || res.error_bumand?.fueEncolado == true) {
         ref.invalidate(historial_asistencia_proveedor);
+        ref.invalidate(mis_multas_proveedor);
         ref.invalidate(extractos_mensuales_proveedor);
         ref.invalidate(extracto_mensual_proveedor);
         ref.invalidate(cola_offline_conteo_proveedor);
@@ -364,6 +378,7 @@ class AuditoriaAsistenciaNotificador
         observacion_admin: texto_observacion,
       ),
     );
+    ref.invalidate(mis_multas_proveedor);
     return null;
   }
 

@@ -28,6 +28,8 @@ class ApiConstantes {
   static const String PUNTO_ASISTENCIA_INGRESO = '/api/asistencia/ingreso';
   static const String PUNTO_ASISTENCIA_SALIDA = '/api/asistencia/salida';
   static const String PUNTO_ASISTENCIA_HISTORIAL = '/api/asistencia';
+  static const String PUNTO_ASISTENCIA_MULTAS = '/api/asistencia/multas';
+  static const String PUNTO_ASISTENCIA_MIS_MULTAS = '/api/asistencia/multas/mis-multas';
   static const String PUNTO_PASAJES_CONFIRMAR = '/api/pasajes/confirmar-datos';
   static const String PUNTO_NOTIFICACIONES = '/api/notificaciones/mis-notificaciones';
   static const String PUNTO_NOTIFICACIONES_CONTEO = '/api/notificaciones/no-leidas/conteo';
