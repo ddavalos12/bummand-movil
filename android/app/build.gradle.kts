@@ -14,9 +14,11 @@ if (hasReleaseKeystore) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
+val isSplitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() == true
+
 android {
     namespace = "com.bumand.bumand_movil"
-    compileSdk = 37
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -28,11 +30,13 @@ android {
     defaultConfig {
         applicationId = "com.bumand.bumand_movil"
         minSdk = 24
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        if (!isSplitPerAbi) {
+            ndk {
+                abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+            }
         }
     }
 
