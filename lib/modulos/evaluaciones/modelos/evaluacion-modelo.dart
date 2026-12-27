@@ -280,6 +280,53 @@ class BecarioAsignadoModulo3Modelo {
   };
 }
 
+class ArchivoEvidenciaLideresModelo {
+  final String id;
+  final String url;
+  final String nombre;
+  final String? tamano;
+  final String? fecha_subida;
+
+  const ArchivoEvidenciaLideresModelo({
+    required this.id,
+    required this.url,
+    required this.nombre,
+    this.tamano,
+    this.fecha_subida,
+  });
+
+  factory ArchivoEvidenciaLideresModelo.desdeJson(
+    Map<String, dynamic> json, {
+    int indice_respaldo = 0,
+  }) {
+    final url_val = (json['url'] ?? json['archivo_url'] ?? '').toString().trim();
+    final id_raw = json['id']?.toString().trim();
+    final nombre_raw = (json['nombre'] ?? json['nombre_archivo'])?.toString().trim();
+    final tamano_raw = (json['tamano'] ?? json['tamano_archivo'])?.toString().trim();
+    final fecha_raw = (json['fecha_subida'] ?? json['fecha_entrega'])?.toString().trim();
+    return ArchivoEvidenciaLideresModelo(
+      id: (id_raw != null && id_raw.isNotEmpty)
+          ? id_raw
+          : 'ev-$indice_respaldo-${url_val.hashCode}',
+      url: url_val,
+      nombre: (nombre_raw != null && nombre_raw.isNotEmpty)
+          ? nombre_raw
+          : 'Evidencia.pdf',
+      tamano: (tamano_raw != null && tamano_raw.isNotEmpty) ? tamano_raw : null,
+      fecha_subida:
+          (fecha_raw != null && fecha_raw.isNotEmpty) ? fecha_raw : null,
+    );
+  }
+
+  Map<String, dynamic> aJson() => {
+    'id': id,
+    'url': url,
+    'nombre': nombre,
+    if (tamano != null) 'tamano': tamano,
+    if (fecha_subida != null) 'fecha_subida': fecha_subida,
+  };
+}
+
 class TareaEscuelaLideresModelo {
   final int numero;
   final int? entrega_id;
@@ -289,6 +336,8 @@ class TareaEscuelaLideresModelo {
   final String estado; // "pendiente", "entregado", "revisado", "observado"
   final String? evidencia_nombre;
   final String? archivo_evidencia_url;
+  final List<ArchivoEvidenciaLideresModelo> archivos_evidencia;
+  final String? fecha_limite;
   final String? fecha_entrega;
   final double? puntaje_obtenido; // 0 - 100 pts
   final String? retroalimentacion;
@@ -304,6 +353,8 @@ class TareaEscuelaLideresModelo {
     required this.estado,
     this.evidencia_nombre,
     this.archivo_evidencia_url,
+    this.archivos_evidencia = const [],
+    this.fecha_limite,
     this.fecha_entrega,
     this.puntaje_obtenido,
     this.retroalimentacion,
@@ -388,6 +439,48 @@ class TareaEscuelaLideresModelo {
       });
     }
 
+    final List<ArchivoEvidenciaLideresModelo> lista_evidencias = [];
+    final urls_vistas = <String>{};
+    final evidencias_raw = json['archivos_evidencia'];
+    if (evidencias_raw is List) {
+      for (var i = 0; i < evidencias_raw.length; i++) {
+        final item = evidencias_raw[i];
+        if (item is Map) {
+          final parsed = ArchivoEvidenciaLideresModelo.desdeJson(
+            Map<String, dynamic>.from(item),
+            indice_respaldo: i,
+          );
+          if (parsed.url.isNotEmpty && !urls_vistas.contains(parsed.url)) {
+            urls_vistas.add(parsed.url);
+            lista_evidencias.add(parsed);
+          }
+        }
+      }
+    }
+    final url_legacy =
+        (json['archivo_evidencia_url'] ?? json['archivo_url'])?.toString().trim();
+    if (lista_evidencias.isEmpty && url_legacy != null && url_legacy.isNotEmpty) {
+      lista_evidencias.add(
+        ArchivoEvidenciaLideresModelo(
+          id: 'legacy-${entrega_id_raw ?? num_parsed}',
+          url: url_legacy,
+          nombre:
+              (json['evidencia_nombre'] ?? json['nombre_archivo'] ?? json['archivo_nombre'])
+                  ?.toString()
+                  .trim()
+                  .isNotEmpty == true
+                  ? (json['evidencia_nombre'] ?? json['nombre_archivo'] ?? json['archivo_nombre'])
+                      .toString()
+                      .trim()
+                  : 'Evidencia.pdf',
+          tamano: (json['tamano_archivo'] ?? json['archivo_tamano'])?.toString(),
+          fecha_subida: json['fecha_entrega']?.toString(),
+        ),
+      );
+    }
+
+    final primero = lista_evidencias.isNotEmpty ? lista_evidencias.first : null;
+
     return TareaEscuelaLideresModelo(
       numero: num_parsed,
       entrega_id: entrega_id_raw is int
@@ -401,9 +494,11 @@ class TareaEscuelaLideresModelo {
           : '',
       ponderacion: double.tryParse(pond_raw.toString()) ?? 0.0,
       estado: json['estado']?.toString() ?? 'pendiente',
-      evidencia_nombre:
+      evidencia_nombre: primero?.nombre ??
           (json['evidencia_nombre'] ?? json['nombre_archivo'])?.toString(),
-      archivo_evidencia_url: json['archivo_evidencia_url']?.toString(),
+      archivo_evidencia_url: primero?.url ?? json['archivo_evidencia_url']?.toString(),
+      archivos_evidencia: lista_evidencias,
+      fecha_limite: json['fecha_limite']?.toString(),
       fecha_entrega: json['fecha_entrega']?.toString(),
       puntaje_obtenido: (json['calificacion_100'] ?? json['puntaje_obtenido']) != null
           ? double.tryParse((json['calificacion_100'] ?? json['puntaje_obtenido']).toString())
@@ -425,6 +520,8 @@ class TareaEscuelaLideresModelo {
     'evidencia_nombre': evidencia_nombre,
     if (archivo_evidencia_url != null)
       'archivo_evidencia_url': archivo_evidencia_url,
+    'archivos_evidencia': archivos_evidencia.map((a) => a.aJson()).toList(),
+    if (fecha_limite != null) 'fecha_limite': fecha_limite,
     'fecha_entrega': fecha_entrega,
     'puntaje_obtenido': puntaje_obtenido,
     'retroalimentacion': retroalimentacion,
@@ -441,6 +538,8 @@ class TareaEscuelaLideresModelo {
     String? estado,
     String? evidencia_nombre,
     String? archivo_evidencia_url,
+    List<ArchivoEvidenciaLideresModelo>? archivos_evidencia,
+    String? fecha_limite,
     String? fecha_entrega,
     double? puntaje_obtenido,
     String? retroalimentacion,
@@ -457,6 +556,8 @@ class TareaEscuelaLideresModelo {
       evidencia_nombre: evidencia_nombre ?? this.evidencia_nombre,
       archivo_evidencia_url:
           archivo_evidencia_url ?? this.archivo_evidencia_url,
+      archivos_evidencia: archivos_evidencia ?? this.archivos_evidencia,
+      fecha_limite: fecha_limite ?? this.fecha_limite,
       fecha_entrega: fecha_entrega ?? this.fecha_entrega,
       puntaje_obtenido: puntaje_obtenido ?? this.puntaje_obtenido,
       retroalimentacion: retroalimentacion ?? this.retroalimentacion,
@@ -464,6 +565,5 @@ class TareaEscuelaLideresModelo {
       enlaces_lectura: enlaces_lectura ?? this.enlaces_lectura,
     );
   }
-
 }
 

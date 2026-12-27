@@ -2824,8 +2824,72 @@ class _ReceptorLideresClassroomModalState
   String _filtro = "Todas";
   bool _cargando_tareas = true;
 
-  final Map<int, Map<String, dynamic>> _evidencias_seleccionadas = {};
+  final Map<int, List<Map<String, dynamic>>> _evidencias_seleccionadas = {};
   final Map<int, bool> _entregando_por_tarea = {};
+  final Map<int, String> _progreso_subida_por_tarea = {};
+  String? _eliminando_archivo_id;
+
+  static const List<String> _meses_cortos_es = [
+    'ene',
+    'feb',
+    'mar',
+    'abr',
+    'may',
+    'jun',
+    'jul',
+    'ago',
+    'sept',
+    'oct',
+    'nov',
+    'dic',
+  ];
+
+  String _formatearFechaHoraBolivia(String? valor) {
+    final texto = (valor ?? '').trim();
+    if (texto.isEmpty) return '';
+
+    final solo_fecha = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(texto);
+    if (solo_fecha != null) {
+      final anio = int.tryParse(solo_fecha.group(1) ?? '') ?? 0;
+      final mes = (int.tryParse(solo_fecha.group(2) ?? '') ?? 1) - 1;
+      final dia = int.tryParse(solo_fecha.group(3) ?? '') ?? 1;
+      if (mes >= 0 && mes < 12) {
+        return '$dia ${_meses_cortos_es[mes]} $anio';
+      }
+      return texto;
+    }
+
+    final local_sin_tz = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?$',
+    ).firstMatch(texto);
+    if (local_sin_tz != null) {
+      final anio = int.tryParse(local_sin_tz.group(1) ?? '') ?? 0;
+      final mes = (int.tryParse(local_sin_tz.group(2) ?? '') ?? 1) - 1;
+      final dia = int.tryParse(local_sin_tz.group(3) ?? '') ?? 1;
+      final hh = local_sin_tz.group(4) ?? '00';
+      final mm = local_sin_tz.group(5) ?? '00';
+      if (mes >= 0 && mes < 12) {
+        return '$dia ${_meses_cortos_es[mes]} $anio, $hh:$mm';
+      }
+      return texto;
+    }
+
+    final fecha_parseada = DateTime.tryParse(texto);
+    if (fecha_parseada == null) return texto;
+    final bolivia = fecha_parseada.toUtc().subtract(const Duration(hours: 4));
+    final mes_txt = _meses_cortos_es[bolivia.month - 1];
+    final hh = bolivia.hour.toString().padLeft(2, '0');
+    final mm = bolivia.minute.toString().padLeft(2, '0');
+    return '${bolivia.day} $mes_txt ${bolivia.year}, $hh:$mm';
+  }
+
+  bool _esArchivoImagen(String nombre) {
+    final lower = nombre.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp');
+  }
 
   @override
   void initState() {
@@ -2861,41 +2925,80 @@ class _ReceptorLideresClassroomModalState
     try {
       final resultado = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'docx'],
+        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'docx'],
       );
 
       if (resultado.isNotEmpty) {
-        final archivo = resultado.first;
-        final bytes = await archivo.readAsBytes();
-        final tamano_bytes = archivo.lengthSync() ?? bytes.length;
-        final tamano = tamano_bytes > 1024 * 1024
-            ? "${(tamano_bytes / (1024 * 1024)).toStringAsFixed(1)} MB"
-            : "${(tamano_bytes / 1024).toStringAsFixed(1)} KB";
+        const int max_bytes = 25 * 1024 * 1024;
+        final nuevos = <Map<String, dynamic>>[];
+        int omitidos = 0;
 
-        setState(() {
-          _evidencias_seleccionadas[numero_tarea] = {
+        for (final archivo in resultado) {
+          final bytes = await archivo.readAsBytes();
+          final tamano_bytes = bytes.length;
+          if (tamano_bytes <= 0) continue;
+          if (tamano_bytes > max_bytes) {
+            omitidos++;
+            continue;
+          }
+          final tamano = tamano_bytes >= 1024 * 1024
+              ? "${(tamano_bytes / (1024 * 1024)).toStringAsFixed(1)} MB"
+              : "${math.max(1, (tamano_bytes / 1024).round())} KB";
+          nuevos.add({
+            'id_local': '${DateTime.now().microsecondsSinceEpoch}_${nuevos.length}',
             'nombre': archivo.name,
             'tamano': tamano,
             'bytes': bytes,
-          };
-        });
+          });
+        }
+
+        if (!mounted) return;
+        if (omitidos > 0) {
+          mostrarAvisoSobreModal(
+            context,
+            mensaje: "$omitidos archivo(s) superan 25 MB y fueron omitidos.",
+            es_error: true,
+          );
+        }
+
+        if (nuevos.isNotEmpty) {
+          setState(() {
+            final existentes = List<Map<String, dynamic>>.from(
+              _evidencias_seleccionadas[numero_tarea] ?? const [],
+            );
+            for (final item in nuevos) {
+              final ya_esta = existentes.any(
+                (e) =>
+                    e['nombre'] == item['nombre'] &&
+                    (e['bytes'] as List<int>).length ==
+                        (item['bytes'] as List<int>).length,
+              );
+              if (!ya_esta) {
+                existentes.add(item);
+              }
+            }
+            _evidencias_seleccionadas[numero_tarea] = existentes;
+          });
+        }
       }
     } catch (e) {
       if (!mounted) return;
       mostrarAvisoSobreModal(
         context,
-        mensaje: "Error al seleccionar evidencia: $e",
+        mensaje: "Error al seleccionar evidencia(s): $e",
         es_error: true,
       );
     }
   }
 
   Future<void> _entregarTarea(int numero_tarea) async {
-    final evidencia = _evidencias_seleccionadas[numero_tarea];
-    if (evidencia == null) {
+    final evidencias = List<Map<String, dynamic>>.from(
+      _evidencias_seleccionadas[numero_tarea] ?? const [],
+    );
+    if (evidencias.isEmpty) {
       mostrarAvisoSobreModal(
         context,
-        mensaje: "Por favor adjunta un archivo o informe de evidencia antes de entregar.",
+        mensaje: "Por favor adjunta uno o varios archivos de evidencia antes de enviar.",
         es_error: true,
       );
       return;
@@ -2903,90 +3006,201 @@ class _ReceptorLideresClassroomModalState
 
     setState(() {
       _entregando_por_tarea[numero_tarea] = true;
+      _progreso_subida_por_tarea[numero_tarea] = 'Subiendo 1/${evidencias.length}...';
     });
 
     final becario_id = await _obtenerBecarioIdAutenticado(context);
-    final nombre_archivo = evidencia['nombre'] as String;
-    final tamano_archivo = evidencia['tamano']?.toString();
+    int subidos_ok = 0;
+    final errores = <String>[];
+    final fallidos_restantes = <Map<String, dynamic>>[];
+    Map<String, dynamic>? ultima_respuesta;
 
-    final res_subida = await _repositorio.subirEvidenciaTareaLideres(
-      tarea_numero: numero_tarea,
-      becario_id: becario_id,
-      bytes: evidencia['bytes'] as List<int>,
-      nombre_archivo: nombre_archivo,
-    );
+    for (var i = 0; i < evidencias.length; i++) {
+      final ev = evidencias[i];
+      final nombre_archivo = ev['nombre'] as String;
+      final bytes = ev['bytes'] as List<int>;
 
-    if (!mounted) return;
-    if (!res_subida.exito) {
-      setState(() {
-        _entregando_por_tarea[numero_tarea] = false;
-      });
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: res_subida.error ?? "Error al subir el archivo de evidencia.",
-        es_error: true,
+      if (mounted) {
+        setState(() {
+          _progreso_subida_por_tarea[numero_tarea] =
+              'Subiendo ${i + 1}/${evidencias.length}...';
+        });
+      }
+
+      final res_subida = await _repositorio.subirArchivoEvidenciaTareaLideres(
+        tarea_numero: numero_tarea,
+        becario_id: becario_id,
+        bytes: bytes,
+        nombre_archivo: nombre_archivo,
+        al_progresar: (pct) {
+          if (!mounted) return;
+          setState(() {
+            _progreso_subida_por_tarea[numero_tarea] =
+                'Subiendo ${i + 1}/${evidencias.length} ($pct%)';
+          });
+        },
       );
-      return;
+
+      if (res_subida.exito && res_subida.datos != null) {
+        subidos_ok++;
+        ultima_respuesta = res_subida.datos;
+      } else {
+        errores.add('$nombre_archivo: ${res_subida.error ?? "Error al subir"}');
+        fallidos_restantes.add(ev);
+      }
     }
 
-    final url_evidencia = (res_subida.datos?['archivo_evidencia_url'] ??
-            res_subida.datos?['url'] ??
-            '')
-        .toString()
-        .trim();
-    if (url_evidencia.isEmpty) {
-      setState(() => _entregando_por_tarea[numero_tarea] = false);
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: "El servidor no devolvió una URL válida para la evidencia.",
-        es_error: true,
-      );
-      return;
-    }
-
-    final res_entrega = await _repositorio.entregarTareaLideres(
-      tarea_numero: numero_tarea,
-      becario_id: becario_id,
-      archivo_nombre: nombre_archivo,
-      archivo_evidencia_url: url_evidencia,
-      tamano_archivo: tamano_archivo,
-      respuesta_texto: "",
-      enlace_externo: "",
-      comentario: "",
-    );
-
     if (!mounted) return;
-    if (!res_entrega.exito) {
-      setState(() {
-        _entregando_por_tarea[numero_tarea] = false;
-      });
-      mostrarAvisoSobreModal(
-        context,
-        mensaje: res_entrega.error ?? "Error al registrar la entrega de la tarea.",
-        es_error: true,
-      );
-      return;
+
+    List<ArchivoEvidenciaLideresModelo>? lista_actualizada;
+    if (ultima_respuesta != null) {
+      final crudos = ultima_respuesta['archivos_evidencia'] ??
+          (ultima_respuesta['entrega'] is Map
+              ? (ultima_respuesta['entrega'] as Map)['archivos_evidencia']
+              : null);
+      if (crudos is List) {
+        lista_actualizada = crudos
+            .whereType<Map>()
+            .toList()
+            .asMap()
+            .entries
+            .map(
+              (entry) => ArchivoEvidenciaLideresModelo.desdeJson(
+                Map<String, dynamic>.from(entry.value),
+                indice_respaldo: entry.key,
+              ),
+            )
+            .where((a) => a.url.isNotEmpty)
+            .toList();
+      }
     }
 
     setState(() {
       _entregando_por_tarea[numero_tarea] = false;
-      _evidencias_seleccionadas.remove(numero_tarea);
+      _progreso_subida_por_tarea.remove(numero_tarea);
+      if (fallidos_restantes.isEmpty) {
+        _evidencias_seleccionadas.remove(numero_tarea);
+      } else {
+        _evidencias_seleccionadas[numero_tarea] = fallidos_restantes;
+      }
 
-      final index = _tareas.indexWhere((t) => t.numero == numero_tarea);
-      if (index != -1) {
-        _tareas[index] = _tareas[index].copiarCon(
-          estado: 'entregado',
-          evidencia_nombre: nombre_archivo,
-          archivo_evidencia_url: url_evidencia,
-          fecha_entrega:
-              "${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year}",
-        );
+      if (subidos_ok > 0) {
+        final index = _tareas.indexWhere((t) => t.numero == numero_tarea);
+        if (index != -1) {
+          final archivos_final = lista_actualizada ?? _tareas[index].archivos_evidencia;
+          final primero = archivos_final.isNotEmpty ? archivos_final.first : null;
+          _tareas[index] = _tareas[index].copiarCon(
+            estado: 'entregado',
+            evidencia_nombre: primero?.nombre ?? _tareas[index].evidencia_nombre,
+            archivo_evidencia_url: primero?.url ?? _tareas[index].archivo_evidencia_url,
+            archivos_evidencia: archivos_final,
+            fecha_entrega: DateTime.now().toUtc().toIso8601String(),
+          );
+        }
       }
     });
 
+    if (subidos_ok > 0) {
+      await _cargarTareas();
+    }
+
+    if (!mounted) return;
+    if (errores.isEmpty) {
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: subidos_ok == 1
+            ? "✓ Documento subido en Tarea $numero_tarea."
+            : "✓ $subidos_ok documentos subidos en Tarea $numero_tarea.",
+        duracion: const Duration(seconds: 3),
+      );
+    } else if (subidos_ok > 0) {
+      mostrarAvisoSobreModal(
+        context,
+        mensaje:
+            "Se subieron $subidos_ok de ${evidencias.length} archivos. Con error: ${errores.first}",
+        es_error: true,
+        duracion: const Duration(seconds: 4),
+      );
+    } else {
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: errores.first,
+        es_error: true,
+        duracion: const Duration(seconds: 4),
+      );
+    }
+  }
+
+  Future<void> _eliminarArchivoSubido(
+    TareaEscuelaLideresModelo tarea,
+    ArchivoEvidenciaLideresModelo archivo,
+  ) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Eliminar documento',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          '¿Deseas eliminar "${archivo.nombre}" de la Tarea #${tarea.numero}? Esta acción borrará el archivo del servidor.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true || !mounted) return;
+    setState(() => _eliminando_archivo_id = archivo.id);
+
+    final becario_id = await _obtenerBecarioIdAutenticado(context);
+    final res = await _repositorio.eliminarArchivoEvidenciaTareaLideres(
+      tarea_numero: tarea.numero,
+      becario_id: becario_id,
+      archivo_id: archivo.id,
+      url: archivo.url,
+    );
+
+    if (!mounted) return;
+    setState(() => _eliminando_archivo_id = null);
+
+    if (!res.exito) {
+      mostrarAvisoSobreModal(
+        context,
+        mensaje: res.error ?? 'No se pudo eliminar el documento.',
+        es_error: true,
+      );
+      return;
+    }
+
+    await _cargarTareas();
+    if (!mounted) return;
     mostrarAvisoSobreModal(
       context,
-      mensaje: "✓ Tarea $numero_tarea entregada exitosamente en el aula virtual CETI.",
+      mensaje: 'Documento "${archivo.nombre}" eliminado correctamente.',
       duracion: const Duration(seconds: 3),
     );
   }
@@ -3769,50 +3983,283 @@ class _ReceptorLideresClassroomModalState
     );
   }
 
+  Widget _construirListaEvidenciasSubidas(
+    TareaEscuelaLideresModelo tarea, {
+    required bool permitir_eliminar,
+  }) {
+    final archivos = tarea.archivos_evidencia.isNotEmpty
+        ? tarea.archivos_evidencia
+        : (tarea.archivo_evidencia_url?.trim().isNotEmpty == true
+            ? [
+                ArchivoEvidenciaLideresModelo(
+                  id: 'legacy-${tarea.entrega_id ?? tarea.numero}',
+                  url: tarea.archivo_evidencia_url!.trim(),
+                  nombre: tarea.evidencia_nombre ?? 'Evidencia.pdf',
+                  fecha_subida: tarea.fecha_entrega,
+                ),
+              ]
+            : const <ArchivoEvidenciaLideresModelo>[]);
+
+    if (archivos.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.folder_copy_outlined,
+                size: 15,
+                color: Color(0xFF1D4ED8),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  archivos.length == 1
+                      ? "1 documento subido"
+                      : "${archivos.length} documentos subidos",
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1E3A8A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (var idx = 0; idx < archivos.length; idx++) ...[
+            if (idx > 0) const SizedBox(height: 6),
+            Builder(
+              builder: (_) {
+                final arch = archivos[idx];
+                final fecha_txt = _formatearFechaHoraBolivia(
+                  arch.fecha_subida ?? tarea.fecha_entrega,
+                );
+                final subtitulo_partes = <String>[
+                  if (arch.tamano != null && arch.tamano!.trim().isNotEmpty)
+                    arch.tamano!.trim(),
+                  if (fecha_txt.isNotEmpty) fecha_txt,
+                ];
+                final es_imagen = _esArchivoImagen(arch.nombre);
+                final borrando_este = _eliminando_archivo_id == arch.id;
+
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        es_imagen
+                            ? Icons.image_outlined
+                            : Icons.picture_as_pdf_rounded,
+                        size: 18,
+                        color: es_imagen
+                            ? BumandColores.AZUL_DIACONIA
+                            : const Color(0xFFDC2626),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              arch.nombre,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (subtitulo_partes.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.schedule_rounded,
+                                    size: 11,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Expanded(
+                                    child: Text(
+                                      subtitulo_partes.join(' · '),
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Color(0xFF475569),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton.icon(
+                        onPressed: () => VisorArchivoEstandarModal.mostrar(
+                          context,
+                          url: arch.url,
+                          nombre_archivo: arch.nombre,
+                          titulo: 'Evidencia · Tarea ${tarea.numero}',
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: BumandColores.azulMarinoProfundo,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.visibility_outlined, size: 14),
+                        label: const Text(
+                          'Ver',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (permitir_eliminar)
+                        IconButton(
+                          onPressed: borrando_este
+                              ? null
+                              : () => _eliminarArchivoSubido(tarea, arch),
+                          padding: const EdgeInsets.all(4),
+                          constraints: const BoxConstraints(),
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Eliminar documento',
+                          icon: borrando_este
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 16,
+                                  color: Color(0xFFDC2626),
+                                ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _construirControlesEntregaBecario(
     TareaEscuelaLideresModelo tarea,
-    Map<String, dynamic>? evidencia_temp,
+    List<Map<String, dynamic>> evidencias_temp,
     bool esta_entregando, {
     String texto_boton_enviar = "Entregar",
+    bool ya_tiene_entregas = false,
   }) {
+    final progreso_txt = _progreso_subida_por_tarea[tarea.numero];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (evidencia_temp != null) ...[
+        if (evidencias_temp.isNotEmpty) ...[
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
+              border: Border.all(color: const Color(0xFF93C5FD)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
-                  Icons.attach_file,
-                  size: 16,
-                  color: BumandColores.AZUL_DIACONIA,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    "${evidencia_temp['nombre']} (${evidencia_temp['tamano']})",
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                Text(
+                  evidencias_temp.length == 1
+                      ? "1 archivo listo para subir:"
+                      : "${evidencias_temp.length} archivos listos para subir:",
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                    color: BumandColores.azulMarinoSecundario,
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 16, color: Color(0xFF94A3B8)),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    setState(() => _evidencias_seleccionadas.remove(tarea.numero));
-                  },
-                ),
+                const SizedBox(height: 4),
+                for (var idx = 0; idx < evidencias_temp.length; idx++)
+                  Padding(
+                    padding: EdgeInsets.only(top: idx == 0 ? 0 : 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _esArchivoImagen(evidencias_temp[idx]['nombre'].toString())
+                              ? Icons.image_outlined
+                              : Icons.picture_as_pdf_rounded,
+                          size: 15,
+                          color: BumandColores.AZUL_DIACONIA,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            "${evidencias_temp[idx]['nombre']} (${evidencias_temp[idx]['tamano']})",
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close,
+                            size: 15,
+                            color: Color(0xFF94A3B8),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: esta_entregando
+                              ? null
+                              : () {
+                                  setState(() {
+                                    final copia = List<Map<String, dynamic>>.from(
+                                      _evidencias_seleccionadas[tarea.numero] ?? const [],
+                                    );
+                                    if (idx < copia.length) copia.removeAt(idx);
+                                    if (copia.isEmpty) {
+                                      _evidencias_seleccionadas.remove(tarea.numero);
+                                    } else {
+                                      _evidencias_seleccionadas[tarea.numero] = copia;
+                                    }
+                                  });
+                                },
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -3821,10 +4268,12 @@ class _ReceptorLideresClassroomModalState
         Row(
           children: [
             OutlinedButton.icon(
-              onPressed: () => _seleccionarEvidencia(tarea.numero),
+              onPressed: esta_entregando
+                  ? null
+                  : () => _seleccionarEvidencia(tarea.numero),
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                minimumSize: const Size(0, 34),
+                minimumSize: const Size(0, 36),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 side: const BorderSide(
                   color: BumandColores.azulCieloSuave,
@@ -3832,33 +4281,40 @@ class _ReceptorLideresClassroomModalState
                 ),
                 shape: const StadiumBorder(),
               ),
-              icon: Icon(
-                evidencia_temp == null ? Icons.upload_file : Icons.replay,
+              icon: const Icon(
+                Icons.upload_file_rounded,
                 size: 15,
                 color: BumandColores.azulCieloSuave,
               ),
               label: Text(
-                evidencia_temp == null ? "Adjuntar" : "Cambiar",
+                evidencias_temp.isEmpty
+                    ? (ya_tiene_entregas ? "Añadir archivos" : "Adjuntar archivos")
+                    : "+ Añadir más",
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.bold,
                   color: BumandColores.azulMarinoSecundario,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: BotonesAccionEvaluacion(
-                expandir: true,
-                mostrar_revisar: false,
-                estado: EstadoAccionEvaluacion.pendiente,
-                texto_pendiente:
-                    esta_entregando ? "Enviando..." : texto_boton_enviar,
-                icono_pendiente: Icons.send_rounded,
-                al_ejecutar_pendiente: () => _entregarTarea(tarea.numero),
-                cargando: esta_entregando,
+            if (!ya_tiene_entregas || evidencias_temp.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: BotonesAccionEvaluacion(
+                  expandir: true,
+                  mostrar_revisar: false,
+                  estado: EstadoAccionEvaluacion.pendiente,
+                  texto_pendiente: esta_entregando
+                      ? (progreso_txt ?? "Enviando...")
+                      : (evidencias_temp.length > 1
+                          ? "$texto_boton_enviar (${evidencias_temp.length})"
+                          : texto_boton_enviar),
+                  icono_pendiente: Icons.send_rounded,
+                  al_ejecutar_pendiente: () => _entregarTarea(tarea.numero),
+                  cargando: esta_entregando,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ],
@@ -3998,8 +4454,10 @@ class _ReceptorLideresClassroomModalState
     final es_entregado =
         !es_observado && !es_revisado && estado_lower.contains("entregad");
 
-    final evidencia_temp = _evidencias_seleccionadas[tarea.numero];
+    final evidencias_temp =
+        _evidencias_seleccionadas[tarea.numero] ?? const <Map<String, dynamic>>[];
     final esta_entregando = _entregando_por_tarea[tarea.numero] == true;
+    final vencimiento_txt = _formatearFechaHoraBolivia(tarea.fecha_limite);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -4069,7 +4527,9 @@ class _ReceptorLideresClassroomModalState
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "Ponderación individual: ${tarea.ponderacion}%",
+                      vencimiento_txt.isNotEmpty
+                          ? "Ponderación: ${tarea.ponderacion}% · Vence: $vencimiento_txt"
+                          : "Ponderación individual: ${tarea.ponderacion}%",
                       style: const TextStyle(
                         fontSize: 11,
                         color: Color(0xFF64748B),
@@ -4216,11 +4676,19 @@ class _ReceptorLideresClassroomModalState
                 ],
               ),
             ),
+            if (tarea.archivos_evidencia.isNotEmpty ||
+                tarea.archivo_evidencia_url?.trim().isNotEmpty == true) ...[
+              const SizedBox(height: 8),
+              _construirListaEvidenciasSubidas(
+                tarea,
+                permitir_eliminar: widget.es_becario,
+              ),
+            ],
             const SizedBox(height: 10),
             if (widget.es_becario)
               _construirControlesEntregaBecario(
                 tarea,
-                evidencia_temp,
+                evidencias_temp,
                 esta_entregando,
                 texto_boton_enviar: "Volver a entregar",
               )
@@ -4261,7 +4729,7 @@ class _ReceptorLideresClassroomModalState
                   ),
                   if (tarea.fecha_entrega != null)
                     Text(
-                      tarea.fecha_entrega!,
+                      _formatearFechaHoraBolivia(tarea.fecha_entrega),
                       style: const TextStyle(fontSize: 10.5, color: Color(0xFF166534)),
                     ),
                 ],
@@ -4297,41 +4765,12 @@ class _ReceptorLideresClassroomModalState
                 ),
               ),
             ],
-            if (tarea.evidencia_nombre != null) ...[
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  const Icon(Icons.attach_file, size: 13, color: Color(0xFF64748B)),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      tarea.evidencia_nombre!,
-                      style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (tarea.archivo_evidencia_url?.trim().isNotEmpty == true)
-                    TextButton.icon(
-                      onPressed: () => VisorArchivoEstandarModal.mostrar(
-                        context,
-                        url: tarea.archivo_evidencia_url!,
-                        nombre_archivo: tarea.evidencia_nombre,
-                        titulo: 'Evidencia · Tarea ${tarea.numero}',
-                      ),
-                      style: TextButton.styleFrom(
-                        foregroundColor: BumandColores.azulMarinoProfundo,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.visibility_outlined, size: 14),
-                      label: const Text(
-                        'Visualizar',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                ],
+            if (tarea.archivos_evidencia.isNotEmpty ||
+                tarea.archivo_evidencia_url?.trim().isNotEmpty == true) ...[
+              const SizedBox(height: 8),
+              _construirListaEvidenciasSubidas(
+                tarea,
+                permitir_eliminar: false,
               ),
             ],
             const SizedBox(height: 10),
@@ -4351,81 +4790,47 @@ class _ReceptorLideresClassroomModalState
               ),
             ),
           ] else if (es_entregado) ...[
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFBFDBFE)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.check_circle_outline, size: 16, color: Color(0xFF2563EB)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          "Evidencia: ${tarea.evidencia_nombre ?? 'informe_evidencia.pdf'} ${tarea.fecha_entrega != null ? '· ${tarea.fecha_entrega}' : ''}",
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF1E40AF),
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (tarea.archivo_evidencia_url?.trim().isNotEmpty == true)
-                        TextButton.icon(
-                          onPressed: () => VisorArchivoEstandarModal.mostrar(
-                            context,
-                            url: tarea.archivo_evidencia_url!,
-                            nombre_archivo: tarea.evidencia_nombre,
-                            titulo: 'Evidencia · Tarea ${tarea.numero}',
-                          ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: BumandColores.azulMarinoProfundo,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: const Icon(Icons.visibility_outlined, size: 14),
-                          label: const Text(
-                            'Visualizar',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: BotonesAccionEvaluacion(
-                      estado: widget.es_becario
-                          ? EstadoAccionEvaluacion.completado
-                          : EstadoAccionEvaluacion.pendiente,
-                      mostrar_revisar: !widget.es_becario,
-                      texto_revisar: "Revisar",
-                      al_revisar: widget.es_becario
-                          ? null
-                          : () => _abrirDialogoCalificar(tarea),
-                      texto_pendiente: "Calificar",
-                      al_ejecutar_pendiente: widget.es_becario
-                          ? null
-                          : () => _abrirDialogoCalificar(tarea),
-                      texto_completado: "Entregado",
-                    ),
-                  ),
-                ],
-              ),
+            _construirListaEvidenciasSubidas(
+              tarea,
+              permitir_eliminar: widget.es_becario,
             ),
+            const SizedBox(height: 8),
+            if (widget.es_becario) ...[
+              _construirControlesEntregaBecario(
+                tarea,
+                evidencias_temp,
+                esta_entregando,
+                texto_boton_enviar: "Subir",
+                ya_tiene_entregas: true,
+              ),
+              const SizedBox(height: 6),
+              const Align(
+                alignment: Alignment.centerRight,
+                child: BotonesAccionEvaluacion(
+                  estado: EstadoAccionEvaluacion.completado,
+                  mostrar_revisar: false,
+                  texto_completado: "Entregado",
+                ),
+              ),
+            ] else ...[
+              Align(
+                alignment: Alignment.centerRight,
+                child: BotonesAccionEvaluacion(
+                  estado: EstadoAccionEvaluacion.pendiente,
+                  mostrar_revisar: true,
+                  texto_revisar: "Revisar",
+                  al_revisar: () => _abrirDialogoCalificar(tarea),
+                  texto_pendiente: "Calificar",
+                  al_ejecutar_pendiente: () => _abrirDialogoCalificar(tarea),
+                  texto_completado: "Entregado",
+                ),
+              ),
+            ],
           ] else ...[
             if (widget.es_becario)
               _construirControlesEntregaBecario(
                 tarea,
-                evidencia_temp,
+                evidencias_temp,
                 esta_entregando,
               )
             else ...[

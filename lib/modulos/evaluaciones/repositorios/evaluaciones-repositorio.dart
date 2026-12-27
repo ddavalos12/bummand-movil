@@ -570,7 +570,7 @@ class EvaluacionesRepositorio {
         ),
       );
 
-      final respuesta_stream = await peticion.send().timeout(const Duration(seconds: 8));
+      final respuesta_stream = await peticion.send().timeout(const Duration(seconds: 90));
       final respuesta = await http.Response.fromStream(respuesta_stream);
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
@@ -582,6 +582,170 @@ class EvaluacionesRepositorio {
       return Resultado.desdeErrorBumand(error);
     } catch (e) {
       return Resultado.fallido('Error de conexión al subir evidencia: $e');
+    }
+  }
+
+  /// Sube un archivo de evidencia directamente a la tarea (acumulando múltiples archivos)
+  /// usando subida fragmentada automática cuando supera 3 MB para evitar límites de Vercel.
+  Future<Resultado<Map<String, dynamic>>> subirArchivoEvidenciaTareaLideres({
+    required int tarea_numero,
+    int? becario_id,
+    int? periodo_id,
+    required List<int> bytes,
+    required String nombre_archivo,
+    String? comentario_becario,
+    void Function(int porcentaje)? al_progresar,
+  }) async {
+    const int umbral_fragmentacion = 3 * 1024 * 1024; // 3 MB
+    const int tamano_fragmento = 2621440; // 2.5 MB
+    final cliente_http = _obtenerCliente();
+
+    try {
+      final token = await _obtenerToken();
+      final id_real = await _resolverBecarioId(becario_id);
+
+      if (bytes.length <= umbral_fragmentacion) {
+        al_progresar?.call(25);
+        final ruta =
+            '${ApiConstantes.RUTA_BASE}/api/evaluaciones/escuela-lideres/tarea/$tarea_numero/evidencia';
+        final peticion = http.MultipartRequest('POST', Uri.parse(ruta));
+        if (token != null) {
+          peticion.headers['Authorization'] = 'Bearer $token';
+        }
+        peticion.fields['becario_id'] = id_real.toString();
+        if (periodo_id != null && periodo_id > 0) {
+          peticion.fields['periodo_id'] = periodo_id.toString();
+        }
+        if (comentario_becario != null && comentario_becario.trim().isNotEmpty) {
+          peticion.fields['comentario_becario'] = comentario_becario.trim();
+        }
+        peticion.files.add(
+          http.MultipartFile.fromBytes(
+            'archivo',
+            bytes,
+            filename: nombre_archivo,
+          ),
+        );
+
+        final stream = await peticion.send().timeout(const Duration(seconds: 90));
+        final respuesta = await http.Response.fromStream(stream);
+        if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+          al_progresar?.call(100);
+          final mapa = jsonDecode(respuesta.body) as Map<String, dynamic>;
+          return Resultado.exitoso(mapa);
+        }
+        return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(respuesta));
+      }
+
+      // Archivo grande (> 3 MB): enviar por fragmentos <= 2.5 MB
+      final total_fragmentos = (bytes.length / tamano_fragmento).ceil();
+      final upload_id =
+          'apk_t${tarea_numero}_b${id_real}_${DateTime.now().millisecondsSinceEpoch}';
+
+      for (var indice = 0; indice < total_fragmentos; indice++) {
+        final inicio = indice * tamano_fragmento;
+        final fin = (inicio + tamano_fragmento) < bytes.length
+            ? (inicio + tamano_fragmento)
+            : bytes.length;
+        final bloque = bytes.sublist(inicio, fin);
+
+        final ruta_frag =
+            '${ApiConstantes.RUTA_BASE}/api/evaluaciones/escuela-lideres/tarea/$tarea_numero/evidencia/fragmento';
+        final peticion_frag = http.MultipartRequest('POST', Uri.parse(ruta_frag));
+        if (token != null) {
+          peticion_frag.headers['Authorization'] = 'Bearer $token';
+        }
+        peticion_frag.fields['upload_id'] = upload_id;
+        peticion_frag.fields['indice'] = indice.toString();
+        peticion_frag.fields['total_fragmentos'] = total_fragmentos.toString();
+        peticion_frag.files.add(
+          http.MultipartFile.fromBytes(
+            'archivo',
+            bloque,
+            filename: '$nombre_archivo.part$indice',
+          ),
+        );
+
+        final stream_frag =
+            await peticion_frag.send().timeout(const Duration(seconds: 60));
+        final resp_frag = await http.Response.fromStream(stream_frag);
+        if (resp_frag.statusCode != 200 && resp_frag.statusCode != 201) {
+          return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(resp_frag));
+        }
+
+        final pct = (((indice + 1) / total_fragmentos) * 90).round().clamp(10, 90);
+        al_progresar?.call(pct);
+      }
+
+      final cabeceras = await _cabeceras();
+      final ruta_completar =
+          '${ApiConstantes.RUTA_BASE}/api/evaluaciones/escuela-lideres/tarea/$tarea_numero/evidencia/completar';
+      final resp_completar = await cliente_http
+          .post(
+            Uri.parse(ruta_completar),
+            headers: cabeceras,
+            body: jsonEncode({
+              'upload_id': upload_id,
+              'total_fragmentos': total_fragmentos,
+              'nombre_archivo': nombre_archivo,
+              'becario_id': id_real,
+              if (periodo_id != null && periodo_id > 0) 'periodo_id': periodo_id,
+              if (comentario_becario != null && comentario_becario.trim().isNotEmpty)
+                'comentario_becario': comentario_becario.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 90));
+
+      if (resp_completar.statusCode == 200 || resp_completar.statusCode == 201) {
+        al_progresar?.call(100);
+        final mapa = jsonDecode(resp_completar.body) as Map<String, dynamic>;
+        return Resultado.exitoso(mapa);
+      }
+      return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(resp_completar));
+    } catch (e) {
+      return Resultado.fallido('Error de conexión al subir "$nombre_archivo": $e');
+    } finally {
+      if (cliente == null) cliente_http.close();
+    }
+  }
+
+  Future<Resultado<Map<String, dynamic>>> eliminarArchivoEvidenciaTareaLideres({
+    required int tarea_numero,
+    int? becario_id,
+    String? archivo_id,
+    String? url,
+  }) async {
+    final cliente_http = _obtenerCliente();
+    try {
+      final id_real = await _resolverBecarioId(becario_id);
+      final cabeceras = await _cabeceras();
+      final params = <String, String>{};
+      if (archivo_id != null && archivo_id.trim().isNotEmpty) {
+        params['archivo_id'] = archivo_id.trim();
+      }
+      if (url != null && url.trim().isNotEmpty) {
+        params['url'] = url.trim();
+      }
+      final uri = Uri.parse(
+        '${ApiConstantes.RUTA_BASE}/api/evaluaciones/escuela-lideres/tarea/$tarea_numero/becario/$id_real/archivo',
+      ).replace(queryParameters: params);
+
+      final respuesta = await cliente_http
+          .delete(uri, headers: cabeceras)
+          .timeout(const Duration(seconds: 30));
+
+      if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
+        final datos = jsonDecode(respuesta.body);
+        if (datos is Map<String, dynamic>) {
+          return Resultado.exitoso(datos);
+        }
+        return Resultado.exitoso({'eliminado': true});
+      }
+      return Resultado.desdeErrorBumand(ErrorBumand.desdeRespuesta(respuesta));
+    } catch (e) {
+      return Resultado.fallido('No se pudo eliminar el archivo: $e');
+    } finally {
+      if (cliente == null) cliente_http.close();
     }
   }
 
