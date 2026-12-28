@@ -2144,17 +2144,14 @@ class _FormularioSupervisorEvaluadorState
 
   late final Map<int, int> _calificaciones_1_18;
 
-  // Sección III: Preguntas Abiertas 19 al 21
+  // Sección III: Preguntas Abiertas 19 al 21 (cualitativas, sin puntaje manual)
   final _pregunta_19_ctrl = TextEditingController();
   final _pregunta_20_ctrl = TextEditingController();
   final _pregunta_21_ctrl = TextEditingController();
   final _observaciones_ctrl = TextEditingController();
 
-  double _puntaje_19 = 3.33;
-  double _puntaje_20 = 3.33;
-  double _puntaje_21 = 3.34;
-
   bool _enviando = false;
+  bool _mostrar_faltantes = false;
 
   @override
   void initState() {
@@ -2176,10 +2173,8 @@ class _FormularioSupervisorEvaluadorState
         final v = prev_calif[i - 1];
         if (v != null) valor = int.tryParse(v.toString()) ?? 0;
       }
-      if (valor > 0) {
-        _calificaciones_1_18[i] = valor.clamp(1, 10);
-      } else {
-        _calificaciones_1_18[i] = 5;
+      if (valor >= 1 && valor <= 10) {
+        _calificaciones_1_18[i] = valor;
       }
     }
 
@@ -2218,6 +2213,23 @@ class _FormularioSupervisorEvaluadorState
   }
 
   Future<void> _enviarEvaluacionMentor() async {
+    final faltantes = <int>[
+      for (int i = 1; i <= 18; i++)
+        if (_calificaciones_1_18[i] == null) i,
+    ];
+    if (faltantes.isNotEmpty) {
+      setState(() => _mostrar_faltantes = true);
+      final resumen = faltantes.take(5).map((n) => '#$n').join(', ');
+      mostrarAvisoSobreModal(
+        context,
+        mensaje:
+            "Faltan ${faltantes.length} pregunta(s) por calificar ($resumen${faltantes.length > 5 ? '...' : ''}). Seleccione una opción del 1 al 10 en todas.",
+        es_error: true,
+        duracion: const Duration(seconds: 4),
+      );
+      return;
+    }
+
     setState(() => _enviando = true);
 
     final calificaciones_map = <String, dynamic>{
@@ -2238,15 +2250,12 @@ class _FormularioSupervisorEvaluadorState
       "promedio_1_18": _calcularPromedio1_18(),
       "pregunta_19": {
         "texto": _pregunta_19_ctrl.text.trim(),
-        "puntaje": _puntaje_19,
       },
       "pregunta_20": {
         "texto": _pregunta_20_ctrl.text.trim(),
-        "puntaje": _puntaje_20,
       },
       "pregunta_21": {
         "texto": _pregunta_21_ctrl.text.trim(),
-        "puntaje": _puntaje_21,
       },
     };
 
@@ -2437,27 +2446,35 @@ class _FormularioSupervisorEvaluadorState
 
                 // SECCIÓN II: Preguntas 1 al 18
                 _construirCabeceraSeccion(
-                  "Sección II — Preguntas 1 al 18 (Escala 1 al 10)",
+                  "Sección II — Preguntas 1 al 18 (${_calificaciones_1_18.length}/18)",
                   Icons.star_rate_outlined,
                 ),
                 Padding(
                   padding: const EdgeInsets.only(top: 4, bottom: 10),
                   child: Text(
-                    "Evalúe cada criterio del 1 (mínimo) al 10 (excelencia).",
+                    "Seleccione una puntuación del 1 (más bajo) al 10 (excelente) en cada criterio. Todas son obligatorias.",
                     style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
                   ),
                 ),
                 ...PREGUNTAS_MENTOR_1_18.map((item) {
                   final numero = int.parse(item["num"]!);
-                  final valor_actual = _calificaciones_1_18[numero] ?? 10;
+                  final int? valor_actual = _calificaciones_1_18[numero];
+                  final sin_responder = valor_actual == null;
+                  final marcar_error = _mostrar_faltantes && sin_responder;
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      color: marcar_error
+                          ? const Color(0xFFFFF1F2)
+                          : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: marcar_error
+                            ? const Color(0xFFF43F5E)
+                            : const Color(0xFFE2E8F0),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2465,34 +2482,38 @@ class _FormularioSupervisorEvaluadorState
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 26,
-                              height: 26,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: BumandColores.AZUL_DIACONIA,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                "${item["num"]}",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    item["titulo"]!,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                      color: BumandColores.NEGRO,
+                                  Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: "${item["num"]}. ",
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: BumandColores.AZUL_DIACONIA,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: item["titulo"]!,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: BumandColores.NEGRO,
+                                          ),
+                                        ),
+                                        const TextSpan(
+                                          text: " *",
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: Color(0xFFDC2626),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(height: 2),
@@ -2506,57 +2527,129 @@ class _FormularioSupervisorEvaluadorState
                                 ],
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: BumandColores.AZUL_DIACONIA.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                "$valor_actual/10",
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                  color: BumandColores.AZUL_DIACONIA,
+                            if (!sin_responder)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: BumandColores.AZUL_DIACONIA.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  "$valor_actual/10",
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11.5,
+                                    color: BumandColores.AZUL_DIACONIA,
+                                  ),
+                                ),
+                              )
+                            else if (marcar_error)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEE2E2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFFCA5A5),
+                                  ),
+                                ),
+                                child: const Text(
+                                  "Pendiente",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 10.5,
+                                    color: Color(0xFFDC2626),
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: List.generate(10, (idx) {
-                              final nota = idx + 1;
-                              final seleccionada = nota == valor_actual;
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 5),
-                                child: ChoiceChip(
-                                  label: Text("$nota"),
-                                  selected: seleccionada,
-                                  onSelected: (_) {
-                                    setState(() {
-                                      _calificaciones_1_18[numero] = nota;
-                                    });
-                                  },
-                                  selectedColor: BumandColores.AZUL_DIACONIA,
-                                  backgroundColor: Colors.white,
-                                  labelStyle: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: seleccionada ? Colors.white : const Color(0xFF334155),
+                        // Barra horizontal contigua de 1 a 10 sin selección predeterminada
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFF94A3B8),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: List.generate(10, (idx) {
+                                final nota = idx + 1;
+                                final seleccionada = valor_actual == nota;
+                                return Expanded(
+                                  child: InkWell(
+                                    onTap: () {
+                                      setState(() {
+                                        _calificaciones_1_18[numero] = nota;
+                                      });
+                                    },
+                                    child: Container(
+                                      height: 36,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: seleccionada
+                                            ? BumandColores.AZUL_DIACONIA
+                                            : Colors.white,
+                                        border: idx > 0
+                                            ? const Border(
+                                                left: BorderSide(
+                                                  color: Color(0xFF94A3B8),
+                                                  width: 0.8,
+                                                ),
+                                              )
+                                            : null,
+                                      ),
+                                      child: Text(
+                                        "$nota",
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: seleccionada
+                                              ? FontWeight.bold
+                                              : FontWeight.w500,
+                                          color: seleccionada
+                                              ? Colors.white
+                                              : const Color(0xFF334155),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                  side: BorderSide(
-                                    color: seleccionada
-                                        ? BumandColores.AZUL_DIACONIA
-                                        : const Color(0xFFCBD5E1),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              );
-                            }),
+                                );
+                              }),
+                            ),
                           ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              "Más bajo",
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            Text(
+                              "Excelente",
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -2582,9 +2675,6 @@ class _FormularioSupervisorEvaluadorState
                   "19",
                   "¿Cómo describiría el apoyo que ha recibido del becario durante este semestre?",
                   _pregunta_19_ctrl,
-                  _puntaje_19,
-                  (nuevoPuntaje) => setState(() => _puntaje_19 = nuevoPuntaje),
-                  3.33,
                 ),
                 const SizedBox(height: 12),
 
@@ -2593,9 +2683,6 @@ class _FormularioSupervisorEvaluadorState
                   "20",
                   "¿Hubo alguna tarea o proyecto en particular en el que el becario haya destacado positivamente?",
                   _pregunta_20_ctrl,
-                  _puntaje_20,
-                  (nuevoPuntaje) => setState(() => _puntaje_20 = nuevoPuntaje),
-                  3.33,
                 ),
                 const SizedBox(height: 12),
 
@@ -2604,9 +2691,57 @@ class _FormularioSupervisorEvaluadorState
                   "21",
                   "¿Qué sugerencias tiene respecto al programa BUMAND?",
                   _pregunta_21_ctrl,
-                  _puntaje_21,
-                  (nuevoPuntaje) => setState(() => _puntaje_21 = nuevoPuntaje),
-                  3.34,
+                ),
+                const SizedBox(height: 12),
+
+                // Resumen del cálculo oficial sobre 20 pts
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF86EFAC)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              "Calificación Definitiva Mentor",
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF065F46),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _calificaciones_1_18.isEmpty
+                                  ? "0/18 preguntas respondidas"
+                                  : "${_calificaciones_1_18.length}/18 respondidas · Promedio ${_calcularPromedio1_18().toStringAsFixed(2)}/10",
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF047857),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        _calificaciones_1_18.isEmpty
+                            ? "— / 20 pts"
+                            : "${(_calcularPromedio1_18() * 2).clamp(0, 20).toStringAsFixed(1)} / 20 pts",
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: BumandColores.AZUL_DIACONIA,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
 
@@ -2729,9 +2864,6 @@ class _FormularioSupervisorEvaluadorState
     String numero,
     String titulo,
     TextEditingController ctrl,
-    double puntaje_actual,
-    ValueChanged<double> alCambiarPuntaje,
-    double maximo,
   ) {
     return Container(
       padding: const EdgeInsets.all(12),
@@ -2787,16 +2919,6 @@ class _FormularioSupervisorEvaluadorState
                 borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Text(
-                "Puntaje sugerido: ${puntaje_actual.toStringAsFixed(2)} / ${maximo.toStringAsFixed(2)} pts",
-                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-              ),
-            ],
           ),
         ],
       ),
