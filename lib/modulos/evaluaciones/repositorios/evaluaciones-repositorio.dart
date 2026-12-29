@@ -86,7 +86,7 @@ class EvaluacionesRepositorio {
     final cliente_http = _obtenerCliente();
     try {
       final cabeceras = await _cabeceras();
-      final ruta = '${ApiConstantes.RUTA_BASE}/evaluaciones/cuestionario-bienestar';
+      final ruta = '${ApiConstantes.RUTA_BASE}/api/evaluaciones/cuestionario-bienestar';
 
       final respuesta = await cliente_http
           .get(Uri.parse(ruta), headers: cabeceras)
@@ -141,7 +141,7 @@ class EvaluacionesRepositorio {
             headers: cabeceras,
             body: jsonEncode(cuerpo),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 20));
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
         return Resultado.exitoso(null);
@@ -376,7 +376,7 @@ class EvaluacionesRepositorio {
             headers: cabeceras,
             body: jsonEncode(cuerpo),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 20));
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
         return Resultado.exitoso(null);
@@ -792,7 +792,7 @@ class EvaluacionesRepositorio {
             headers: cabeceras,
             body: jsonEncode(cuerpo),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 20));
 
       if (respuesta.statusCode == 400) {
         final cuerpo_estricto = <String, dynamic>{
@@ -812,7 +812,7 @@ class EvaluacionesRepositorio {
               headers: cabeceras,
               body: jsonEncode(cuerpo_estricto),
             )
-            .timeout(const Duration(seconds: 5));
+            .timeout(const Duration(seconds: 20));
       }
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
@@ -854,7 +854,7 @@ class EvaluacionesRepositorio {
                 'comentario_revisor': retroalimentacion,
               }),
             )
-            .timeout(const Duration(seconds: 5));
+            .timeout(const Duration(seconds: 20));
         if (respuesta_patch.statusCode == 200 || respuesta_patch.statusCode == 201) {
           return Resultado.exitoso(null);
         }
@@ -879,7 +879,7 @@ class EvaluacionesRepositorio {
             headers: cabeceras,
             body: jsonEncode(cuerpo),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 20));
 
       if (respuesta.statusCode == 200 || respuesta.statusCode == 201) {
         return Resultado.exitoso(null);

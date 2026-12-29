@@ -5047,6 +5047,10 @@ class _ReceptorSocioeconomicoModalState
 
     if (resultado.exito) {
       setState(() => _enviado_exitosamente = true);
+      try {
+        ProviderScope.containerOf(context, listen: false)
+            .invalidate(evaluacion_consolidada_proveedor);
+      } catch (_) {}
       Navigator.of(context).pop();
       mostrarAvisoSobreModal(
         context,
@@ -5324,8 +5328,14 @@ class _ReceptorSocioeconomicoModalState
                                 child: Row(
                                   children: [
                                     Container(
-                                      width: 22,
-                                      height: 22,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 26,
+                                        minHeight: 22,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: es_seleccionada

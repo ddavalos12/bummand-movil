@@ -25,8 +25,9 @@ class _EvaluacionSocioeconomicaPantallaState
   static const Color _FONDO_PANTALLA = BumandColores.fondo;
   static const Color _BORDE_SUAVE = BumandColores.grisClaro;
 
+  static const String _FILTRO_TODAS = "Todas";
   static const List<String> _CATEGORIAS_FILTRO = [
-    "Todas (26)",
+    _FILTRO_TODAS,
     "Hogar y Economía",
     "Salud y Servicios",
     "Convivencia",
@@ -38,7 +39,7 @@ class _EvaluacionSocioeconomicaPantallaState
 
   List<PreguntaBienestarModelo> _preguntas = const [];
   final Map<int, String> _respuestas = {};
-  String _categoria_seleccionada = "Todas (26)";
+  String _categoria_seleccionada = _FILTRO_TODAS;
   bool _cargando_preguntas = true;
   String? _error_preguntas;
   bool _enviando = false;
@@ -47,6 +48,11 @@ class _EvaluacionSocioeconomicaPantallaState
   @override
   void initState() {
     super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.invalidate(evaluacion_consolidada_proveedor);
+      }
+    });
     _sincronizarCatalogoPreguntas();
   }
 
@@ -95,7 +101,7 @@ class _EvaluacionSocioeconomicaPantallaState
     PreguntaBienestarModelo pregunta,
     String filtro,
   ) {
-    if (filtro == "Todas (26)") return true;
+    if (filtro == _FILTRO_TODAS) return true;
 
     final cat = pregunta.categoria.toLowerCase();
     final orden = pregunta.numero_orden;
@@ -103,22 +109,30 @@ class _EvaluacionSocioeconomicaPantallaState
     switch (filtro) {
       case "Hogar y Economía":
         return cat.contains("econom") ||
+            cat.contains("hogar") ||
+            cat.contains("ingreso") ||
             cat.contains("legal") ||
+            cat.contains("identidad") ||
             const [1, 2, 3, 4, 5, 16].contains(orden);
       case "Salud y Servicios":
         return cat.contains("salud") ||
             cat.contains("vivienda") ||
+            cat.contains("servicio") ||
             cat.contains("transporte") ||
             const [6, 7, 8, 9, 10, 11, 12, 13, 14].contains(orden);
       case "Convivencia":
         return cat.contains("convivencia") ||
+            cat.contains("seguridad") ||
             cat.contains("entorno") ||
             cat.contains("educación") ||
             cat.contains("desarrollo") ||
             const [15, 17, 18, 19, 20].contains(orden);
       case "Universidad y Futuro":
         return cat.contains("universitario") ||
-            const [21, 22, 23, 24, 25, 26].contains(orden);
+            cat.contains("estudio") ||
+            cat.contains("proyecto") ||
+            cat.contains("futuro") ||
+            orden >= 21;
       default:
         return true;
     }
@@ -248,12 +262,12 @@ class _EvaluacionSocioeconomicaPantallaState
       ref.invalidate(evaluacion_consolidada_proveedor);
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            "✓ Evaluación Socioeconómica (26/26) enviada exitosamente a Bienestar Universitario.",
+            "✓ Evaluación Socioeconómica (${_respuestas.length}/${_preguntas.length}) enviada exitosamente a Bienestar Universitario.",
           ),
           backgroundColor: BumandColores.azulMarinoProfundo,
-          duration: Duration(seconds: 3),
+          duration: const Duration(seconds: 3),
         ),
       );
 
@@ -305,9 +319,11 @@ class _EvaluacionSocioeconomicaPantallaState
       },
       child: Scaffold(
         backgroundColor: _FONDO_PANTALLA,
-        appBar: const BarraSuperiorBumand(
+        appBar: BarraSuperiorBumand(
           titulo: "Evaluación Socioeconómica",
-          subtitulo: "Cuestionario de Bienestar · 26 preguntas",
+          subtitulo: _preguntas.isEmpty
+              ? "Cuestionario de Bienestar Universitario"
+              : "Cuestionario de Bienestar · ${_preguntas.length} preguntas",
         ),
         body: _cargando_preguntas
             ? const Center(child: CircularProgressIndicator())
@@ -511,10 +527,13 @@ class _EvaluacionSocioeconomicaPantallaState
             child: Row(
               children: _CATEGORIAS_FILTRO.map((categoria) {
                 final seleccionada = _categoria_seleccionada == categoria;
+                final etiqueta_chip = categoria == _FILTRO_TODAS
+                    ? "Todas ($total_preguntas)"
+                    : categoria;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text(categoria),
+                    label: Text(etiqueta_chip),
                     selected: seleccionada,
                     onSelected: (_) {
                       setState(() {
@@ -681,8 +700,14 @@ class _EvaluacionSocioeconomicaPantallaState
                     child: Row(
                       children: [
                         Container(
-                          width: 26,
-                          height: 26,
+                          constraints: const BoxConstraints(
+                            minWidth: 30,
+                            minHeight: 26,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             color: es_seleccionada
