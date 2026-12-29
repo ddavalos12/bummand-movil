@@ -2527,28 +2527,7 @@ class _FormularioSupervisorEvaluadorState
                                 ],
                               ),
                             ),
-                            if (!sin_responder)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: BumandColores.AZUL_DIACONIA.withValues(
-                                    alpha: 0.12,
-                                  ),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  "$valor_actual/10",
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11.5,
-                                    color: BumandColores.AZUL_DIACONIA,
-                                  ),
-                                ),
-                              )
-                            else if (marcar_error)
+                            if (marcar_error)
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
